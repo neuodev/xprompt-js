@@ -90,6 +90,19 @@ describe("a prompt's references", () => {
 		);
 	});
 
+	it("reads a reference to a tagged section as its tag's opening, headings and tags mixed", () => {
+		const rules = section({ id: "rules", tag: "rules", body: "Be brief." });
+		const flow = section({ title: "Flow", body: "Follow @rules, then @coding." });
+
+		expect(prompt(flow, rules, coding).render()).toBe(
+			[
+				"# Flow\n\nFollow <rules>, then # Coding.",
+				"<rules>\nBe brief.\n</rules>",
+				"# Coding\n\nBrief the question.",
+			].join("\n\n"),
+		);
+	});
+
 	it("refuses, when composed, a reference to an id none of its sections has", () => {
 		const flow = section({ body: "As @review says." });
 

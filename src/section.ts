@@ -1,8 +1,8 @@
 /**
- * Sections: a body of static text under a Markdown heading, with a renderer for each placeholder,
- * its input type inferred from them. `section.when` renders one only when its values call for it.
- * A declaration fails at once: a placeholder without a renderer, a renderer without a placeholder,
- * an invalid title, level or id.
+ * Sections: a body of static text under a Markdown heading or wrapped in an XML-like tag, with a
+ * renderer for each placeholder, its input type inferred from them. `section.when` renders one only
+ * when its values call for it. A declaration fails at once: a placeholder without a renderer, a
+ * renderer without a placeholder, an invalid title, tag, level or id.
  *
  *   const rules = section({
  *     title: "Rules",
@@ -10,11 +10,13 @@
  *     variables: { count: render.number() },
  *   });
  *   rules.render({ count: 3 })   → "# Rules\n\nAsk 3 questions."
+ *   with `tag: "rules"` in place of its title → "<rules>\nAsk 3 questions.\n</rules>"
  */
 import { dedent } from "@/dedent";
 import { checkPlaceholders, fillPlaceholders, listPlaceholders } from "@/placeholder";
 import { type Headings, resolveReferences, SECTION_ID } from "@/reference";
 import type { Renderer } from "@/render";
+import { openTag, readTag, wrapInTag } from "@/tag";
 
 /** A renderer per placeholder, as a section declares them: { count: render.number() }. */
 export type Variables = Record<string, Renderer<unknown, unknown>>;
@@ -29,11 +31,16 @@ export type Inputs<V extends Variables | undefined> = V extends Variables
 
 /** One compiled section, or what stands for one (a variant, a section left in or out). */
 export type PromptTemplate<I extends object> = {
-	/** The section's heading; null for untitled text, such as the opening identity. */
+	/** The section's heading; null for untitled or tagged text, such as the opening identity. */
 	readonly title: string | null;
+	/** The tag its body is wrapped in, "rules" for <rules>…</rules>; null for an untagged section. */
+	readonly tag: string | null;
 	/** The id other sections refer to it by, as @id; null for a section nothing refers to. */
 	readonly id: string | null;
-	/** Its heading as rendered, "# Their commits", for a section with an id; null otherwise. */
+	/**
+	 * How a reference to it reads, for a section with an id: its heading, "# Their commits", or its
+	 * tag's opening, "<their-commits>"; null otherwise.
+	 */
 	readonly heading: string | null;
 	/** Its renderers by placeholder, which `prompt` checks across its sections. */
 	readonly variables: ReadonlyMap<string, Renderer<unknown, unknown>>;
@@ -52,22 +59,38 @@ export type PromptTemplate<I extends object> = {
  */
 export type Section<I extends object> = PromptTemplate<I> & Renderer<I>;
 
-/** What `section` is given. */
+/** What `section` is given: a title, a tag or neither, never both. */
 type SectionDefinition<V extends Variables | undefined> = {
 	/**
-	 * The id other sections refer to this one by, as @id, so they name it as its heading reads, and
-	 * a title changed changes both: lower kebab-case, "their-commits". The title of a section with
-	 * an id holds no placeholder, so its heading reads the same every time.
+	 * The id other sections refer to this one by, as @id, so they name it as its heading or tag
+	 * reads, and a title changed changes both: lower kebab-case, "their-commits". The title of a
+	 * section with an id holds no placeholder, so its heading reads the same every time.
 	 */
 	id?: string;
+	/** The text under the heading or inside the tag, dedented: "Ask {count} questions." */
+	body: string;
+	/** A renderer per placeholder of the title and body. */
+	variables?: V;
+} & (Headed | Tagged);
+
+/** A section under a Markdown heading, or untitled text. */
+type Headed = {
 	/** The heading, which may hold placeholders: "Repository {n}: {name}". None for untitled text. */
 	title?: string;
 	/** The heading's level: 1 for `#`, the default; 2 for a sub-section's `##`; up to 6. */
 	level?: number;
-	/** The text under the heading, dedented, with its placeholders: "Ask {count} questions." */
-	body: string;
-	/** A renderer per placeholder of the title and body. */
-	variables?: V;
+	/** No tag: a section has a title or a tag, not both. */
+	tag?: undefined;
+};
+
+/** A section wrapped in an XML-like tag. */
+type Tagged = {
+	/** The tag's name: "rules" wraps the body in <rules>…</rules>. */
+	tag: string;
+	/** No title: a section has a title or a tag, not both. */
+	title?: undefined;
+	/** No level: a tag has none, a sub-section being a tag inside another's body. */
+	level?: undefined;
 };
 
 /** The heading level a section has unless it says otherwise: `#`. */
@@ -83,33 +106,39 @@ const TITLE = /^[^\s#](?:[^\n]*\S)?$/u;
 export const LEFT_OUT = "";
 
 /**
- * Declares one prompt section, titled or not, at a heading level. Its title fills its placeholders
- * from the same values as its body.
+ * Declares one prompt section: titled at a heading level, wrapped in a tag, or neither. Its title
+ * fills its placeholders from the same values as its body; a tag takes none.
  *
  *   section({ body: "You are a helpful assistant." }).render({})
  *     → "You are a helpful assistant."
  *   section({ level: 2, title: "Repository {n}", body: "Name: {name}", variables })
  *     .render({ n: 1, name: "ledger" })   → "## Repository 1\n\nName: ledger"
+ *   section({ tag: "repository", body: "Name: {name}", variables })
+ *     .render({ name: "ledger" })         → "<repository>\nName: ledger\n</repository>"
  */
 export function section<const V extends Variables | undefined = undefined>(
 	definition: SectionDefinition<V>,
 ): Section<Inputs<V>> {
 	const title = readTitle(definition.title);
+	const tag = readTag(definition.tag);
+	checkTagged({ tag, title, level: definition.level });
 	const level = readLevel(definition.level);
 	const id = readId(definition.id);
-	const heading = buildHeading({ id, title, level });
+	const heading = buildHeading({ id, title, tag, level });
 	const body = dedent(definition.body);
 	const variables = mapVariables(definition.variables);
 	checkPlaceholders(title === null ? body : `${title}\n${body}`, variables);
 
-	/** The heading and body with their placeholders filled from the same values. */
+	/** The body with its placeholders filled, wrapped in its tag or under its heading, if any. */
 	const fill = (values: Inputs<V>): string => {
 		const filled = fillPlaceholders(body, variables, values);
+		if (tag !== null) return wrapInTag({ tag, body: filled });
 		if (title === null) return filled;
 		return writeTitled({ title: fillPlaceholders(title, variables, values), level, body: filled });
 	};
 	const declared: Section<Inputs<V>> = {
 		title,
+		tag,
 		id,
 		heading,
 		variables,
@@ -139,6 +168,30 @@ function readLevel(level: number | undefined): number {
 	return level;
 }
 
+/**
+ * Throws when a tagged section also has a title or a level, which only a heading has; the types
+ * refuse both, so this guards callers that skip them.
+ *
+ *   { tag: "rules", title: "Rules" } → throws: a title or a tag, not both
+ *   { tag: "rules", level: 2 }       → throws: a tag takes no level
+ */
+function checkTagged({
+	tag,
+	title,
+	level,
+}: {
+	/** The section's tag, read by readTag. */
+	tag: string | null;
+	/** The section's title, read by readTitle. */
+	title: string | null;
+	/** The heading level it was given, if any. */
+	level: number | undefined;
+}): void {
+	if (tag === null) return;
+	if (title !== null) throw new Error(`Prompt section ${tag} takes a title or a tag, not both`);
+	if (level !== undefined) throw new Error(`Prompt section ${tag} has a tag, so it takes no level`);
+}
+
 /** The section's id, or null for one nothing refers to; one not in kebab-case throws. */
 function readId(id: string | undefined): string | null {
 	if (id === undefined) return null;
@@ -147,26 +200,32 @@ function readId(id: string | undefined): string | null {
 }
 
 /**
- * The heading of a section with an id, as others refer to it: "# Their commits"; null for one with
- * none. An id needs a title without placeholders, so the heading reads the same every time.
+ * How a reference to a section with an id reads: its heading, or its tag's opening; null for a
+ * section with no id. An id needs a tag, or a title without placeholders, so a reference reads the
+ * same every time.
  *
  *   { id: "commits", title: "Their commits", level: 2 } → "## Their commits"
+ *   { id: "commits", tag: "commits" }                   → "<commits>"
  *   { id: null, … }                                     → null
  */
 function buildHeading({
 	id,
 	title,
+	tag,
 	level,
 }: {
 	/** The section's id, read by readId. */
 	id: string | null;
 	/** The section's title, read by readTitle. */
 	title: string | null;
+	/** The section's tag, read by readTag. */
+	tag: string | null;
 	/** The heading's level, read by readLevel. */
 	level: number;
 }): string | null {
 	if (id === null) return null;
-	if (title === null) throw new Error(`Prompt section ${id} has an id but no title`);
+	if (tag !== null) return openTag(tag);
+	if (title === null) throw new Error(`Prompt section ${id} has an id but no title or tag`);
 	if (listPlaceholders(title).length > 0)
 		throw new Error(`Prompt section ${id} has an id, so its title takes no placeholder`);
 	return writeHeading({ title, level });

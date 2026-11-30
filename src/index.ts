@@ -1,6 +1,6 @@
 /**
- * xprompt-js: declarative, typed prompts. A `section` is Markdown text with a renderer per
- * placeholder; `prompt` composes sections, requiring all their values; `variant` and `section.when`
+ * xprompt-js: declarative, typed prompts. A `section` is text under a Markdown heading or in an
+ * XML-like tag (`tag: "rules"` → <rules>…</rules>), with a renderer per placeholder; `prompt` composes sections, requiring all their values; `variant` and `section.when`
  * pick what renders; `render` holds the built-in renderers. Every declaration is checked when made.
  *
  *   const rules = section({

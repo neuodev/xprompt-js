@@ -130,6 +130,66 @@ describe("section", () => {
 	});
 });
 
+describe("a tagged section", () => {
+	it("wraps its body in its tag", () => {
+		const compiled = section({
+			tag: "dialog",
+			body: `
+				Before
+				{dialog}
+			`,
+			variables: { dialog: render.string() },
+		});
+
+		expect(compiled.render({ dialog: "line one" })).toBe("<dialog>\nBefore\nline one\n</dialog>");
+		expect(compiled.tag).toBe("dialog");
+		expect(compiled.title).toBeNull();
+		expect(compiled.heading).toBeNull();
+	});
+
+	it("renders a list of values as tags inside another's", () => {
+		const repository = section({
+			tag: "repository",
+			body: "Name: {name}",
+			variables: { name: render.string() },
+		});
+		const repositories = section({
+			tag: "repositories",
+			body: "{repositories}",
+			variables: { repositories: render.array(repository) },
+		});
+
+		expect(repositories.render({ repositories: [{ name: "ledger" }, { name: "dotfiles" }] })).toBe(
+			[
+				"<repositories>",
+				"<repository>\nName: ledger\n</repository>",
+				"<repository>\nName: dotfiles\n</repository>",
+				"</repositories>",
+			].join("\n"),
+		);
+	});
+
+	it("is referred to by its tag's opening", () => {
+		const commits = section({ id: "their-commits", tag: "commits", body: "" });
+
+		expect(commits.heading).toBe("<commits>");
+	});
+
+	it("refuses an invalid tag, and a title or level beside a tag", () => {
+		expect(() => section({ tag: "two words", body: "" })).toThrow(
+			"Prompt tag two words is invalid",
+		);
+		// @ts-expect-error: a title or a tag, not both
+		expect(() => section({ tag: "rules", title: "Rules", body: "" })).toThrow(
+			"Prompt section rules takes a title or a tag, not both",
+		);
+		// @ts-expect-error: a tag takes no level
+		expect(() => section({ tag: "rules", level: 2, body: "" })).toThrow(
+			"Prompt section rules has a tag, so it takes no level",
+		);
+	});
+});
+
 describe("a section's id", () => {
 	it("gives the section a heading, as others refer to it", () => {
 		const commits = section({ id: "their-commits", level: 2, title: "Their commits", body: "" });
@@ -143,7 +203,7 @@ describe("a section's id", () => {
 			"Prompt section id Job is not kebab-case",
 		);
 		expect(() => section({ id: "identity", body: "You are…" })).toThrow(
-			"Prompt section identity has an id but no title",
+			"Prompt section identity has an id but no title or tag",
 		);
 		expect(() =>
 			section({

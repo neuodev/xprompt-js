@@ -93,6 +93,44 @@ describe("variant", () => {
 		).toThrow("Prompt variant cases must use the same title");
 	});
 
+	it("picks among tagged cases, which share their tag", () => {
+		const tagged = variant({
+			variable: "policy",
+			discriminator: "mode",
+			cases: {
+				brief: section({ tag: "policy", body: "Be brief." }),
+				full: section({ tag: "policy", body: "Be thorough." }),
+			},
+		});
+
+		expect(tagged.tag).toBe("policy");
+		expect(tagged.title).toBeNull();
+		expect(tagged.render({ policy: { mode: "full" } })).toBe("<policy>\nBe thorough.\n</policy>");
+	});
+
+	it("refuses cases with different tags", () => {
+		expect(() =>
+			variant({
+				variable: "policy",
+				discriminator: "mode",
+				cases: {
+					brief: section({ tag: "policy", body: "" }),
+					full: section({ tag: "rules", body: "" }),
+				},
+			}),
+		).toThrow("Prompt variant cases must use the same tag");
+		expect(() =>
+			variant({
+				variable: "policy",
+				discriminator: "mode",
+				cases: {
+					brief: section({ body: "" }),
+					full: section({ tag: "policy", body: "" }),
+				},
+			}),
+		).toThrow("Prompt variant cases must use the same tag");
+	});
+
 	it("refuses a variant without cases", () => {
 		expect(() => variant({ variable: "policy", discriminator: "mode", cases: {} })).toThrow(
 			"Prompt variant requires a case",

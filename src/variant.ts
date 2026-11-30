@@ -1,6 +1,6 @@
 /**
  * Variants: one section of several, picked by a discriminator in the value it renders. Every case
- * shares one title, so the prompt reads the same whichever case renders.
+ * shares one title and one tag, so the prompt reads the same whichever case renders.
  *
  *   const subject = variant({
  *     variable: "policy",
@@ -74,16 +74,18 @@ export function variant<
 }
 
 /**
- * The variant over `cases`: their title, and each value rendered by the case its discriminator
- * names. Read within a prompt's headings, it is the same variant over each case read within them,
- * under the same selector, so the prompt's checks still match it.
+ * The variant over `cases`: their title and tag, and each value rendered by the case its
+ * discriminator names. Read within a prompt's headings, it is the same variant over each case read
+ * within them, under the same selector, so the prompt's checks still match it.
  */
 function selectCase<I extends object>(
 	selection: Selection,
 	cases: Record<string, PromptTemplate<object>>,
 ): PromptTemplate<I> {
+	const first = readFirstCase(cases);
 	return {
-		title: readSharedTitle(cases),
+		title: first.title,
+		tag: first.tag,
 		id: null,
 		heading: null,
 		variables: new Map([[selection.variable, selection.selector]]),
@@ -133,14 +135,22 @@ function renderCase({
 	return cases[discriminator].render(value);
 }
 
-/** The title every case shares; no case, or cases of different titles, throw. */
-function readSharedTitle(cases: Record<string, PromptTemplate<object>>): string | null {
+/**
+ * The first case, whose title and tag every case shares; no case, or cases of different titles or
+ * tags, throw.
+ *
+ *   { a: <rules>…, b: <rules>… }   → a
+ *   { a: # Rules…, b: <rules>… }   → throws: the same title
+ */
+function readFirstCase(cases: Record<string, PromptTemplate<object>>): PromptTemplate<object> {
 	const templates = Object.values(cases);
 	const first = templates.at(0);
 	if (first === undefined) throw new Error("Prompt variant requires a case");
 	if (templates.some((template) => template.title !== first.title))
 		throw new Error("Prompt variant cases must use the same title");
-	return first.title;
+	if (templates.some((template) => template.tag !== first.tag))
+		throw new Error("Prompt variant cases must use the same tag");
+	return first;
 }
 
 /** Whether a value is a plain object, its fields readable by name: {} yes; [], null, "x" no. */
