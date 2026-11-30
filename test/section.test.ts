@@ -55,7 +55,7 @@ describe("section", () => {
 				.list<{ name: string; stars: number }>()
 				.map(repository.render)
 				.join("\n\n")
-				.unwrapOr("(none)"),
+				.or("(none)"),
 		});
 
 		expect(

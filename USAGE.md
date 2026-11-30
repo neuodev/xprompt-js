@@ -32,14 +32,14 @@ render.string(); // a string exactly as given
 render.number(); // 3 → "3"; NaN throws
 render.of<User>().map((user) => user.name); // any value, mapped to text
 render.of<User>().toJson(); // JSON, indented by two spaces
-render.string().unwrapOr("not started"); // a fallback for null, undefined or ""
+render.string().or("not started"); // a fallback for null, undefined or ""
 
 render
   .list<Turn>() // a list of turns
   .takeLast(5) // the final five
   .map((turn, i) => `${i + 1}. ${turn.text}`) // each item, given its index
   .join("\n") // one string; "\n" by default
-  .unwrapOr("(no turns yet)"); // the text for an empty list
+  .or("(no turns yet)"); // the text for an empty list
 ```
 
 A chain renders a placeholder only once it ends in a string, which the types check:

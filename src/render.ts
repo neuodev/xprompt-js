@@ -7,7 +7,7 @@
  *   render.string()                                       "Ada"      → "Ada"
  *   render.number()                                       3          → "3"
  *   render.list<string>().map((tag) => `- ${tag}`).join() ["a", "b"] → "- a\n- b"
- *   render.list<string>().join(", ").unwrapOr("none")     []         → "none"
+ *   render.list<string>().join(", ").or("none")           []         → "none"
  *   render.of<User>().map((user) => ({ id: user.id })).toJson()  ada → '{\n  "id": 7\n}'
  */
 
@@ -59,15 +59,13 @@ export class Renderer<Input, Output = string> {
 	}
 
 	/**
-	 * `fallback` for a value that is nothing (null, undefined, "" or []), as Rust's `unwrapOr` gives
-	 * its fallback for None; any other value goes down the chain:
-	 *   render.string().unwrapOr("not started")         null, undefined or "" → "not started"
-	 *   render.list<string>().join().unwrapOr("(none)")  []                    → "(none)"
+	 * `fallback` for a value that is nothing (null, undefined, "" or []); any other value goes down
+	 * the chain. It reads the value the chain was given, so on a list it checks the list, not what
+	 * `join` made of it: [""] joins to "" and stays "".
+	 *   render.string().or("not started")          null, undefined or "" → "not started"
+	 *   render.list<string>().join(", ").or("none")  []                    → "none"
 	 */
-	unwrapOr(
-		this: Renderer<Input, string>,
-		fallback: string,
-	): Renderer<Input | null | undefined, string> {
+	or(this: Renderer<Input, string>, fallback: string): Renderer<Input | null | undefined, string> {
 		return Renderer.from((value) => {
 			if (value === null || value === undefined) return fallback;
 			if (isEmpty(value)) return fallback;

@@ -24,7 +24,7 @@ const repository = section("{name}")
   .body("{stars} stars · {languages}", {
     name: render.string(),
     stars: render.number(),
-    languages: render.list<string>().join(", ").unwrapOr("no code"),
+    languages: render.list<string>().join(", ").or("no code"),
   });
 
 const plan = prompt()
@@ -43,7 +43,7 @@ const plan = prompt()
   )
   .add(
     section.tag("cv").id("cv").body("{cv}", {
-      cv: render.string().unwrapOr("(no readable CV)"), // null, undefined or ""
+      cv: render.string().or("(no readable CV)"), // null, undefined or ""
     }),
   )
   .add(
@@ -54,7 +54,7 @@ const plan = prompt()
           .list<Repo>()
           .map(repository.render) // a section renders each item
           .join("\n\n")
-          .unwrapOr("(no GitHub)"),
+          .or("(no GitHub)"),
       }),
   )
   // Only for a follow-up call; nothing at all otherwise

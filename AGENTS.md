@@ -59,8 +59,8 @@
   verb (`handle`, `keep`). Predicates read as questions (`isRecord`). Three exceptions, all public,
   so a declaration reads as the prompt it makes: what starts a chain, named for what it declares
   (`section`, `prompt`, `section.tag`, `render.list`); a draft's steps, named for what they set
-  (`level`, `id`, `body`); and a renderer's methods, named as Rust's are where Rust has one (`map`,
-  `unwrapOr`), as ok-or-error names `Result`'s.
+  (`level`, `id`, `body`); and a renderer's methods, named as an array's are where it has one
+  (`map`, `join`), and `or` for the text that stands in for nothing, so a chain reads as a sentence.
 - Fields, parameters and options are named with one word when one says it; the type or object
   carries the context: an edit is `{ old, new, all: true }`, not `{ oldText, newText, replaceAll: true }`.
   When one word can't say it, nest the fields that share a word under it:

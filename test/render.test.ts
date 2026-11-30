@@ -76,9 +76,9 @@ describe("Renderer.toJson", () => {
 	});
 });
 
-describe("Renderer.unwrapOr", () => {
+describe("Renderer.or", () => {
 	it("renders the fallback for nothing, and anything else down the chain", () => {
-		const summary = render.string().unwrapOr("not started");
+		const summary = render.string().or("not started");
 
 		expect(summary.render("in progress")).toBe("in progress");
 		expect(summary.render(" ")).toBe(" ");
@@ -88,7 +88,7 @@ describe("Renderer.unwrapOr", () => {
 	});
 
 	it("renders the fallback for an empty list, never a list of empty strings", () => {
-		const tags = render.list<string>().join(", ").unwrapOr("(none)");
+		const tags = render.list<string>().join(", ").or("(none)");
 
 		expect(tags.render([])).toBe("(none)");
 		expect(tags.render(null)).toBe("(none)");
@@ -160,7 +160,7 @@ describe("a chain's types", () => {
 		// @ts-expect-error: numbers are joined only once mapped to strings
 		expect(ids.join().render([1, 2])).toBe("1\n2");
 		// @ts-expect-error: a fallback only for a chain that ends in a string
-		expect(user.unwrapOr("none").render(null)).toBe("none");
+		expect(user.or("none").render(null)).toBe("none");
 	});
 });
 
