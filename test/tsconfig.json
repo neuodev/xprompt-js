@@ -1,0 +1,14 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": {
+		"rootDir": "..",
+		"noEmit": true,
+		// Tests and vitest.config.ts run in Node.
+		"types": ["node"],
+		"paths": {
+			"@/*": ["../src/*"],
+			"@test/*": ["./*"]
+		}
+	},
+	"include": ["./**/*.ts", "../src/**/*.ts", "../vitest.config.ts"]
+}
