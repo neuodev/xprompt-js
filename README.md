@@ -140,10 +140,8 @@ pnpm add xprompt-js    # or: npm i xprompt-js / yarn add xprompt-js / bun add xp
 
 ## Why
 
-Prompts built with template strings drift: a field renamed in code renders as `undefined` in the
-prompt, an array as `a,b,c`, an object as `[object Object]`, and a heading renamed in one place is
-still mentioned by its old name in another. None of it fails; the model just reads something worse.
-`xprompt-js` makes a prompt a declaration whose mistakes fail before it is ever sent.
+Building complex prompts with template literals gets messy and hard to reason about. `xprompt-js`
+lets you build a prompt from reusable sections, through a declarative, type-safe interface.
 
 ## Usage
 
