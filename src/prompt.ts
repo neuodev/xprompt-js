@@ -20,7 +20,7 @@ type RendererEntry = [string, Renderer<unknown>];
 /** What a prompt reads of a section to check its ids and references. */
 type Referable = Pick<Section<object>, "id" | "reference" | "listReferences">;
 
-/** One part of a prompt, in order: a section, so far. */
+/** One part of a prompt, in order: a section, or a branch of `when` or `match`. */
 type Part = {
 	/** Its sections, for the prompt's ids and references. */
 	readonly sections: readonly Referable[];
@@ -32,6 +32,33 @@ type Part = {
 
 /** The arguments `render` takes: the values, or none for a prompt that needs none. */
 type RenderArguments<Values extends object> = keyof Values extends never ? [] : [values: Values];
+
+/** A prompt with no sections yet, where a branch starts. */
+type Empty = Record<never, never>;
+
+/**
+ * A branch of `when`, or a case of `match`: a prompt, or what makes one from an empty prompt.
+ *   liveRules                              → a prompt declared elsewhere, reused
+ *   (start) => start.add(rules).add(tone)  → declared in place
+ */
+type Branch<Values extends object> = Prompt<Values> | ((start: Prompt<Empty>) => Prompt<Values>);
+
+/** The values a branch requires: those of the prompt it is, or makes. */
+type BranchValues<Given> =
+	Given extends Prompt<infer Values>
+		? Values
+		: Given extends (start: Prompt<Empty>) => Prompt<infer Values>
+			? Values
+			: never;
+
+/**
+ * The value `match` picks a case by: any case's values, with its key under `by`.
+ *   by "mode", cases { brief: Prompt<{}>, fixed: Prompt<{ subject: string }> }
+ *     → { mode: "brief" } | { mode: "fixed"; subject: string }
+ */
+type CaseValue<By extends string, Cases extends Record<string, Branch<never>>> = {
+	[Key in keyof Cases & string]: BranchValues<Cases[Key]> & Record<By, Key>;
+}[keyof Cases & string];
 
 /** What separates two parts' texts: a blank line. */
 const PART_GAP = "\n\n";
@@ -65,6 +92,47 @@ export class Prompt<Values extends object> {
 	}
 
 	/**
+	 * This prompt with one branch or the other after its own, by a boolean value named `flag`; with
+	 * no `otherwise`, nothing when it is false. Both branches' values are required either way, so
+	 * the prompt's values don't change with the flag:
+	 *   .when("live", liveRules)                                   live: true → liveRules
+	 *   .when("strict", (p) => p.add(rules), (p) => p.add(tips))   strict: false → tips
+	 */
+	when<Flag extends string, Then extends object, Otherwise extends object = Empty>(
+		flag: Flag,
+		then: Branch<Then>,
+		otherwise?: Branch<Otherwise>,
+	): Prompt<Values & Record<Flag, boolean> & Then & Otherwise> {
+		const yes = Prompt.listParts(then);
+		const no = Prompt.listParts(otherwise);
+		return Prompt.from([...this.parts, branchOnFlag({ flag, yes, no })]);
+	}
+
+	/**
+	 * This prompt with one case after its own, picked by the value named `on`: the case its field
+	 * `by` names, rendered with that value. A case is a prompt, or what makes one:
+	 *   .match({ on: "policy", by: "mode", cases: { brief, fixed: (p) => p.add(fixedSubject) } })
+	 *     { policy: { mode: "fixed", subject: "Hi" } } → fixedSubject, for { mode, subject }
+	 */
+	match<
+		On extends string,
+		By extends string,
+		const Cases extends Record<string, Branch<never>>,
+	>(choice: { on: On; by: By; cases: Cases }): Prompt<Values & Record<On, CaseValue<By, Cases>>> {
+		const branchByCase = new Map(
+			Object.entries(choice.cases).map(([key, branch]) => [key, Prompt.listParts(branch)]),
+		);
+		return Prompt.from([...this.parts, branchOnCase({ ...choice, branchByCase })]);
+	}
+
+	/** A branch's parts: a prompt's own, those of the prompt it makes, or none for no branch. */
+	private static listParts(branch: Branch<never> | undefined): readonly Part[] {
+		if (branch === undefined) return [];
+		if (branch instanceof Prompt) return branch.parts;
+		return branch(prompt()).parts;
+	}
+
+	/**
 	 * The sections' texts in order, a blank line between, each @id read as its section's heading or
 	 * tag; a prompt that needs no values takes none. A reference to no section throws:
 	 *   prompt().add(flow).add(coding).render()   → "# Flow\n\nAs # Coding says.\n\n# Coding\n\n…"
@@ -83,6 +151,81 @@ function wrapSection<Values extends object>(section: Section<Values>): Part {
 		renderers: [...section.rendererByName],
 		render: (values, referenceById) => section.renderInPrompt(values, referenceById),
 	};
+}
+
+/**
+ * `when`'s branches as a part of a prompt: both branches' sections and renderers, for the prompt's
+ * checks, and the text of the one the flag picks.
+ *   { flag: "live", yes: [rules], no: [] }   live: true → rules' text; false → ""
+ */
+function branchOnFlag({
+	flag,
+	yes,
+	no,
+}: {
+	/** The boolean value's name. */
+	flag: string;
+	/** The parts it renders when the flag is true. */
+	yes: readonly Part[];
+	/** The parts it renders when the flag is false. */
+	no: readonly Part[];
+}): Part {
+	const parts = [...yes, ...no];
+	return {
+		sections: parts.flatMap((part) => part.sections),
+		renderers: parts.flatMap((part) => part.renderers),
+		render: (values, referenceById) => {
+			const holds = readFlag(values, flag);
+			return renderParts({ parts: holds ? yes : no, values, referenceById });
+		},
+	};
+}
+
+/** The flag's value; one that is not a boolean throws. */
+function readFlag(values: object, flag: string): boolean {
+	const value = Reflect.get(values, flag);
+	if (typeof value !== "boolean") throw new Error(`Prompt flag ${flag} requires a boolean`);
+	return value;
+}
+
+/**
+ * `match`'s cases as a part of a prompt: every case's sections, for the prompt's ids and references,
+ * and the text of the case the value names, rendered with that value. A case's placeholders are the
+ * value's fields, not the prompt's, so they take no part in the prompt's conflict check. No case
+ * throws, when declared.
+ *   { on: "policy", by: "mode" }   { policy: { mode: "brief" } } → the brief case's text
+ */
+function branchOnCase({
+	on,
+	by,
+	branchByCase,
+}: {
+	/** The value's name. */
+	on: string;
+	/** The value's field that names its case. */
+	by: string;
+	/** Each case's parts, by its key. */
+	branchByCase: ReadonlyMap<string, readonly Part[]>;
+}): Part {
+	if (branchByCase.size === 0) throw new Error(`Prompt match on ${on} requires a case`);
+	return {
+		sections: [...branchByCase.values()].flat().flatMap((part) => part.sections),
+		renderers: [],
+		render: (values, referenceById) => {
+			const value = Reflect.get(values, on);
+			if (!isRecord(value)) throw new Error(`Prompt match on ${on} requires an object`);
+			const key = value[by];
+			if (typeof key !== "string") throw new Error(`Prompt match on ${on} requires a string ${by}`);
+			const branch = branchByCase.get(key);
+			if (branch === undefined) throw new Error(`Prompt match on ${on} has no case ${key}`);
+			return renderParts({ parts: branch, values: value, referenceById });
+		},
+	};
+}
+
+/** Whether a value is a plain object, its fields readable by name: {} yes; [], null, "x" no. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The parts' texts in order, a blank line between, leaving out the parts that render none. */
