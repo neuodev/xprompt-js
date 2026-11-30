@@ -7,7 +7,7 @@
   renderer per placeholder; `prompt` composes sections, and branches with `when` and `match`;
   `render` starts each renderer's chain. Its public surface is what `src/index.ts` exports;
   anything else in `src/` is internal and may change.
-- Every chain is immutable, as ok-or-error's `Result` is: a class with a private constructor, made
+- Every chain is immutable: a class with a private constructor, made
   by a named function (`section`, `prompt`, `render.list`), each method giving a new value. A method
   only one kind of value may call says so with a `this` type (`level` on a titled section only), so
   a misuse is a type error.

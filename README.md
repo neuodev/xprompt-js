@@ -165,7 +165,7 @@ Sections, renderers, prompts, references and branches, one at a time: [USAGE.md]
 
 ## Design decisions
 
-- **Chains, as ok-or-error's `Result`.** Classes with private constructors, made by a function, each
+- **Immutable chains.** Classes with private constructors, made by a function, each
   method giving a new value. A step only some values take is typed so: `.level` on a titled
   section, `.join` on a list of strings.
 - **Fail at declaration, not at render.** Prompts are declared once, at module load, so a mistake
