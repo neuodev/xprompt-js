@@ -8,8 +8,8 @@
 ![coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 [![license](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-A screening interview's planner, which reads a candidate's CV, their GitHub, and the end of an
-earlier call:
+Below is a prompt for an LLM that plans a screening interview from the candidate's CV and GitHub.
+For a follow-up call, it also picks up where the last call ended:
 
 ```ts
 import { prompt, render, section } from "xprompt-js";
