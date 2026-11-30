@@ -3,7 +3,7 @@
 ## The package
 
 - `xprompt-js` is a TypeScript package published to npm: declarative, typed prompts. `section`
-  declares Markdown text with a renderer per placeholder, `prompt` composes sections, `variant` and
+  declares text under a Markdown heading or in an XML-like tag, with a renderer per placeholder, `prompt` composes sections, `variant` and
   `section.when` pick what renders, and `render` holds the built-in renderers. Its public surface is
   what `src/index.ts` exports; anything else in `src/` is internal and may change.
 - A wrong declaration throws when it is declared, never when it renders: a placeholder without a

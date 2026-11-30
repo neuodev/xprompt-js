@@ -55,10 +55,10 @@ Brief each question first.
   declared, at startup, not mid-conversation.
 - **Nothing implicit.** No escaping, trimming or serializing you didn't ask for: a string renders
   exactly as given, and how a value becomes text sits next to its placeholder.
-- **Markdown sections.** Headings, sub-sections at any level, and lists of values rendered as
-  sub-sections.
-- **References that follow renames.** `@coding` reads as `# Coding`, so renaming a heading renames
-  every mention.
+- **Markdown or XML-like tags.** Headings at any level, or `<rules>…</rules>`, mixed as you like;
+  lists of values render as sub-sections.
+- **References that follow renames.** `@coding` reads as `# Coding` (or `<coding>`), so renaming a
+  heading renames every mention.
 - **Zero dependencies, any runtime.** Node ≥ 20, Cloudflare Workers and browsers. ESM, ES2022.
 
 ## Install
@@ -102,6 +102,18 @@ const repositories = section({
 });
 ```
 
+### Tags
+
+For prompts written in XML-like tags, give a section a `tag` instead of a `title`: its body goes
+between `<tag>` and `</tag>`, each on its own line, neither indented nor escaped. A tag takes no
+`level` (nest tags by putting sections in another's body) and no placeholders. Tags and headings
+mix in one prompt, and a reference to a tagged section reads as its opening, `<rules>`.
+
+```ts
+const document = section({ tag: "document", body: "{text}", variables: { text: render.string() } });
+document.render({ text: "Q3 revenue grew 12%." }); // "<document>\nQ3 revenue grew 12%.\n</document>"
+```
+
 ### Renderers
 
 | Renderer                                  | Renders                                                     |
@@ -138,7 +150,7 @@ prompt(
 ### References
 
 A section with an `id` (lower kebab-case) can be mentioned in any other section's text as `@id`, which
-reads as its heading. An id with no section throws when the prompt is composed; an address such as
+reads as its heading, or its tag's opening. An id with no section throws when the prompt is composed; an address such as
 `team@example.com` is no reference, and values are never read for them. `prompt(...).headings` maps
 each id to its heading.
 
@@ -155,7 +167,7 @@ instructions.render({ name: "Ada", live: false }); // "You are Ada, a technical 
 
 ### Variants
 
-`variant` picks one section by a discriminator in the value. Every case shares one title, and the
+`variant` picks one section by a discriminator in the value. Every case shares one title (or tag), and the
 value's type is the union of the cases':
 
 ```ts
@@ -175,7 +187,7 @@ prompt(subject).render({ policy: { mode: "fixed", subject: "Welcome" } });
 
 | Export                     | Kind     | What it is                                                       |
 | -------------------------- | -------- | ---------------------------------------------------------------- |
-| `section(definition)`      | function | One section: `{ id?, title?, level?, body, variables? }`          |
+| `section(definition)`      | function | One section: `{ id?, title?, level?, body, variables? }`, or `tag` in place of `title` and `level` |
 | `section.when(predicate, section)` | function | The section, rendered only when `predicate(values)` holds  |
 | `variant(definition)`      | function | One of `cases`, by `values[variable][discriminator]`              |
 | `prompt(...sections)`      | function | The sections composed, with `render(values)` and `headings`       |
@@ -185,7 +197,7 @@ prompt(subject).render({ policy: { mode: "fixed", subject: "Welcome" } });
 | `Renderer<Input, Output>`  | type     | `{ render, value, empty? }`: the shape of every renderer         |
 | `Section`, `PromptTemplate`, `Prompt` | type | A section, anything a prompt composes, a composed prompt |
 | `Variables`, `Inputs`      | type     | A renderer per placeholder, and the values they take             |
-| `Headings`                 | type     | Headings by section id                                           |
+| `Headings`                 | type     | How a reference reads (`# Coding`, `<coding>`), by section id    |
 | `UnionToIntersection`      | type     | A union's members as one intersection                            |
 
 ## Design decisions
@@ -195,8 +207,10 @@ prompt(subject).render({ policy: { mode: "fixed", subject: "Welcome" } });
   a cast, a `NaN`) throws at render.
 - **A renderer per placeholder, no default.** Even `render.string()` is explicit, so how every value
   becomes text is decided, and reviewed, where the prompt is written.
-- **Markdown headings.** A prompt reads as a document, `# Output rules`, `# Tools`…, opening with
-  an untitled "You are…" identity, as LiveKit's prompting guide for voice agents lays one out.
+- **Markdown headings, or tags.** A prompt reads as a document, `# Output rules`, `# Tools`…,
+  opening with an untitled "You are…" identity, as LiveKit's prompting guide for voice agents lays
+  one out. Tags are chosen per section, not per prompt, so data can sit in a `<document>` inside a
+  Markdown prompt. Neither escapes its body: a value holding `</document>` renders as given.
 - **Identity, not equality, for shared renderers.** Two sections sharing `{name}` must share the
   renderer instance, so the same value can't render two ways in one prompt.
 
