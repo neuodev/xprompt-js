@@ -2,13 +2,19 @@
 
 ## The package
 
-- `xprompt-js` is a TypeScript package published to npm: declarative, typed prompts. `section`
-  declares text under a Markdown heading or in an XML-like tag, with a renderer per placeholder, `prompt` composes sections, `variant` and
-  `section.when` pick what renders, and `render` holds the built-in renderers. Its public surface is
-  what `src/index.ts` exports; anything else in `src/` is internal and may change.
-- A wrong declaration throws when it is declared, never when it renders: a placeholder without a
-  renderer, a renderer without a placeholder, a reference to no section. Only values a type cannot
-  check (a missing value, a `NaN`) throw at render.
+- `xprompt-js` is a TypeScript package published to npm: declarative, typed prompts, declared as
+  chains. `section` declares text under a Markdown heading, in an XML-like tag or bare, with a
+  renderer per placeholder; `prompt` composes sections, and branches with `when` and `match`;
+  `render` starts each renderer's chain. Its public surface is what `src/index.ts` exports;
+  anything else in `src/` is internal and may change.
+- Every chain is immutable, as ok-or-error's `Result` is: a class with a private constructor, made
+  by a named function (`section`, `prompt`, `render.list`), each method giving a new value. A method
+  only one kind of value may call says so with a `this` type (`level` on a titled section only), so
+  a misuse is a type error.
+- A wrong declaration throws when it is declared, and is a type error where the types can tell: a
+  placeholder without a renderer, a renderer without a placeholder, an invalid title. A reference
+  to no section throws when the prompt renders, as a section may refer to one added after it. Only
+  values a type cannot check (a missing value, a `NaN`) otherwise throw at render.
 - Nothing is escaped, trimmed or serialized implicitly: each placeholder's renderer says how its value
   becomes text, and a string renders exactly as given.
 - It runs in Node, Workers and browsers, so `src/` assumes no runtime's globals (`tsconfig.json`,
@@ -49,19 +55,19 @@
   what the file is, nest it under folders that do. The only exceptions are names a tool fixes:
   `vitest.config.ts`.
 - A function's name starts with a verb and says clearly what it does: `fillPlaceholders`,
-  `resolveReferences`, `collectHeadings`; never a bare noun (`headings`, `referable`) or a vague
-  verb (`handle`, `keep`). Predicates read as questions (`isRecord`). Two exceptions, both public:
-  the declarations, named for what they declare (`section`, `prompt`, `variant`), and `render`'s
-  built-ins, named for what they render (`render.string()`, `render.array()`), so a declaration
-  reads as the prompt it makes.
+  `resolveReferences`, `collectReferences`; never a bare noun (`headings`, `referable`) or a vague
+  verb (`handle`, `keep`). Predicates read as questions (`isRecord`). Three exceptions, all public,
+  so a declaration reads as the prompt it makes: what starts a chain, named for what it declares
+  (`section`, `prompt`, `section.tag`, `render.list`); a draft's steps, named for what they set
+  (`level`, `id`, `body`); and a renderer's methods, named as Rust's are where Rust has one (`map`,
+  `unwrapOr`), as ok-or-error names `Result`'s.
 - Fields, parameters and options are named with one word when one says it; the type or object
   carries the context: an edit is `{ old, new, all: true }`, not `{ oldText, newText, replaceAll: true }`.
   When one word can't say it, nest the fields that share a word under it:
   `{ instructions: { md, html } }`, not `{ instructionsMd, instructionsHtml }`.
 - A map (a `Record` or `Map`, field, parameter, variable or constant) is named for its value and its
-  key, `<value>By<key>`, the value singular, ahead of the one-word rule above: `headingById`; never
-  `idHeadings`. Public names that predate this rule keep theirs (`prompt.headings`,
-  `section.variables`).
+  key, `<value>By<key>`, the value singular, ahead of the one-word rule above: `referenceById`,
+  `rendererByName`; never `references` or `idReferences`.
 
 ## Tools
 
@@ -107,8 +113,8 @@
 - Never read an array or tuple by position with brackets: no `items[0]`, `items[i]`, or `entry[1]`
   on an `Object.entries` pair, not even when the type says it is there. Use `.at(i)` and handle the
   `undefined` it can return, or destructure (`const [key, value] = entry`). Brackets are for
-  records' keys only (`cases[discriminator]`).
-- Minimise destructuring. Read an object's field where it is used (`definition.title`), never
+  records' keys only (`rendererByName[name]`).
+- Minimise destructuring. Read an object's field where it is used (`frame.title`), never
   unpack it into locals first. Destructure only a tuple's items (above) and a function's object
   parameter.
 - More than three parameters, or two or more with a boolean or number among them, become one object

@@ -1,7 +1,7 @@
 # xprompt-js
 
-**Declarative, typed prompts for TypeScript: Markdown sections, typed placeholders, checked at
-declaration.**
+**Declarative, typed prompts for TypeScript: Markdown or XML sections, typed placeholders, checked
+at declaration.**
 
 [![npm](https://img.shields.io/npm/v/xprompt-js)](https://www.npmjs.com/package/xprompt-js)
 ![types](https://img.shields.io/badge/types-included-blue)
@@ -12,53 +12,39 @@ declaration.**
 ```ts
 import { prompt, render, section } from "xprompt-js";
 
-const identity = section({                         // untitled: the opening "You are…"
-  body: "You are {name}, a technical interviewer.",
-  variables: { name: render.string() },             // how each placeholder renders
-});
-const rules = section({
-  title: "Rules",                                   // "# Rules"
-  body: `
-    Ask {count} questions, as @coding says.
-    Never repeat these topics:
-    {topics}
-  `,                                                // dedented; @coding reads "# Coding"
-  variables: {
-    count: render.number(),
-    topics: render.array((topic: string) => `- ${topic}`, "(none)"),
-  },
-});
-const coding = section({ id: "coding", title: "Coding", body: "Brief each question first." });
+const instructions = prompt()
+  .add(section().body("You are {name}.", { name: render.string() }))      // untitled opening
+  .add(section("Rules").body("Ask {count} questions, as @coding says.", { // "# Rules"
+    count: render.number(),                                              // typed: a number
+  }))
+  .when("live", (p) => p.add(section.tag("record").body("Note every answer."))) // <record>…</record>
+  .add(section("Coding").id("coding").body("Brief each question."));     // @coding → "# Coding"
 
-const instructions = prompt(identity, rules, coding);   // checked here: placeholders, @ids
-instructions.render({ name: "Ada", count: 3, topics: ["recursion"] }); // every value typed
+instructions.render({ name: "Ada", count: 3, live: false });             // every value typed
 ```
 
 ```md
-You are Ada, a technical interviewer.
+You are Ada.
 
 # Rules
 
 Ask 3 questions, as # Coding says.
-Never repeat these topics:
-- recursion
 
 # Coding
 
-Brief each question first.
+Brief each question.
 ```
 
-- **Typed placeholders.** Each `{name}` declares a renderer, and the prompt's input type is
-  inferred from them: a missing or mistyped value is a compile error.
-- **Checked at declaration.** A placeholder without a renderer, a renderer without a placeholder,
-  an invalid title, a reference to a section that isn't there: each throws when the prompt is
-  declared, at startup, not mid-conversation.
+- **Chains, as Rust's `Result` reads.** Each step on its own line, each giving a new value: a
+  section, a prompt, a renderer. Nothing is mutated, so any step can be reused.
+- **Typed placeholders.** Each `{name}` needs a renderer, and the prompt's values are typed from
+  them: a missing renderer, a misspelled name or a missing value is a compile error.
+- **Checked at declaration.** The same mistakes throw when declared, for texts known only at
+  runtime, as do an invalid title or a heading level Markdown lacks.
 - **Nothing implicit.** No escaping, trimming or serializing you didn't ask for: a string renders
   exactly as given, and how a value becomes text sits next to its placeholder.
-- **Markdown or XML-like tags.** Headings at any level, or `<rules>…</rules>`, mixed as you like;
-  lists of values render as sub-sections.
-- **References that follow renames.** `@coding` reads as `# Coding` (or `<coding>`), so renaming a
-  heading renames every mention.
+- **Markdown or tags.** `# Rules` or `<rules>…</rules>`, per section, mixed as you like.
+- **References that follow renames.** `@coding` reads as `# Coding` (or `<coding>`).
 - **Zero dependencies, any runtime.** Node ≥ 20, Cloudflare Workers and browsers. ESM, ES2022.
 
 ## Install
@@ -70,147 +56,127 @@ pnpm add xprompt-js    # or: npm i xprompt-js / yarn add xprompt-js / bun add xp
 ## Why
 
 Prompts built with template strings drift: a field renamed in code renders as `undefined` in the
-prompt, an array renders as `a,b,c`, an object as `[object Object]`, and a heading renamed in one
-place is still mentioned by its old name in another. None of it fails; the model just reads
-something worse. `xprompt-js` makes a prompt a declaration whose mistakes throw before it is ever
-sent.
+prompt, an array as `a,b,c`, an object as `[object Object]`, and a heading renamed in one place is
+still mentioned by its old name in another. None of it fails; the model just reads something worse.
+`xprompt-js` makes a prompt a declaration whose mistakes fail before it is ever sent.
 
 ## Usage
 
 ### Sections
 
-A `section` is a body of text, optionally under a `title`, with a renderer per placeholder. The body
+A section starts with what frames it, then takes its body and a renderer per placeholder. The body
 is dedented, so it can be written indented in code; values never are.
 
 ```ts
-const repository = section({
-  level: 2,                                         // "##"; 1 by default, up to 6
-  title: "Repository {name}",                       // a title takes placeholders too
-  body: "Stars: {stars}",
-  variables: { name: render.string(), stars: render.number() },
-});
+section("Rules")                                   // "# Rules"
+section("Repository {name}").level(2)              // "## Repository ledger": 1 to 6, 1 by default
+section.tag("document")                            // "<document>\n…\n</document>"
+section()                                          // bare text: the opening "You are…"
+
+const repository = section("Repository {name}")
+  .level(2)
+  .body("Stars: {stars}", { name: render.string(), stars: render.number() });
+
 repository.render({ name: "ledger", stars: 12 });  // "## Repository ledger\n\nStars: 12"
 ```
 
-A section is a renderer too, so a list of values renders as sub-sections:
-
-```ts
-const repositories = section({
-  title: "Repositories",
-  body: "{repositories}",
-  variables: { repositories: render.array(repository, "(none)", "\n\n") },
-});
-```
-
-### Tags
-
-For prompts written in XML-like tags, give a section a `tag` instead of a `title`: its body goes
-between `<tag>` and `</tag>`, each on its own line, neither indented nor escaped. A tag takes no
-`level` (nest tags by putting sections in another's body) and no placeholders. Tags and headings
-mix in one prompt, and a reference to a tagged section reads as its opening, `<rules>`.
-
-```ts
-const document = section({ tag: "document", body: "{text}", variables: { text: render.string() } });
-document.render({ text: "Q3 revenue grew 12%." }); // "<document>\nQ3 revenue grew 12%.\n</document>"
-```
+A tag takes no level (nest tags by putting sections in another's body) and no placeholders. Its body
+sits between `<tag>` and `</tag>`, neither indented nor escaped.
 
 ### Renderers
 
-| Renderer                                  | Renders                                                     |
-| ----------------------------------------- | ----------------------------------------------------------- |
-| `render.string()`                         | A string exactly as given                                   |
-| `render.number()`                         | A finite number: `3` → `"3"`; `NaN` throws                  |
-| `render.boolean(whenTrue, whenFalse)`     | One of two texts                                            |
-| `render.optionalString(fallback)`         | A non-empty string, or `fallback` for `null`, `undefined`, `""` |
-| `render.array(item?, empty?, separator?)` | Each item projected and joined; `empty` for `[]` (`"(none)"`) |
-| `render.json()`                           | JSON indented by two spaces                                 |
-| `render.last(limit)`                      | The final `limit` items of a list, to pipe on               |
-| `render.custom(projection)`               | Your own projection; rendered alone, it must give a string  |
-| `render.pipe(first, second)`              | `second` renders what `first` projects                      |
+A renderer is a chain from a value to its text, started by `render`:
 
 ```ts
-render.pipe(render.last(5), render.array((turn: Turn) => `${turn.role}: ${turn.text}`));
-render.pipe(render.custom((user: User) => ({ id: user.id, plan: user.plan })), render.json());
+render.string()                                    // a string exactly as given
+render.number()                                    // 3 → "3"; NaN throws
+render.of<User>().map((user) => user.name)         // any value, mapped to text
+render.of<User>().toJson()                         // JSON, indented by two spaces
+render.string().unwrapOr("not started")            // a fallback for null, undefined or ""
+
+render.list<Turn>()                                // a list of turns
+  .takeLast(5)                                     // the final five
+  .map((turn, i) => `${i + 1}. ${turn.text}`)      // each item, given its index
+  .join("\n")                                      // one string; "\n" by default
+  .unwrapOr("(no turns yet)");                     // the text for an empty list
 ```
 
-### Composing a prompt
+A chain renders a placeholder only once it ends in a string, which the types check:
+`render.list<number>().join()` is a type error until `.map(String)` comes first. A section's
+`render` can be handed on, so a list renders as sub-sections:
+`render.list<Repo>().map(repository.render).join("\n\n")`.
 
-`prompt(...sections)` renders them in order, a blank line between, and requires every section's
-values. A placeholder shared by two sections must use the same renderer instance, so it renders one
-way:
+### Prompts
+
+`prompt()` starts an empty prompt; `add` appends a section, or every section of another prompt, so a
+group of sections is reused as one. Sections render in order, a blank line between, and the
+prompt's values are every section's together. A placeholder shared by two sections must use the
+same renderer instance, so it renders one way:
 
 ```ts
 const name = render.string();
-prompt(
-  section({ body: "You are {name}.", variables: { name } }),
-  section({ title: "Signature", body: "Sign as {name}.", variables: { name } }),
-);
+const signature = prompt().add(section("Signature").body("Sign as {name}.", { name }));
+
+prompt().add(section().body("You are {name}.", { name })).add(signature);
 ```
 
 ### References
 
-A section with an `id` (lower kebab-case) can be mentioned in any other section's text as `@id`, which
-reads as its heading, or its tag's opening. An id with no section throws when the prompt is composed; an address such as
-`team@example.com` is no reference, and values are never read for them. `prompt(...).headings` maps
-each id to its heading.
+A titled or tagged section with an `id` (lower kebab-case) can be mentioned in any section's text as
+`@id`, which reads as its heading or its tag's opening. Rendering throws for an id no section has;
+an address such as `team@example.com` is no reference, and values are never read for them.
 
-### Sections left in or out
+### Branches
 
-`section.when(predicate, section)` renders the section only when its values call for it, and leaves
-no gap when it doesn't:
-
-```ts
-const delegation = section({ title: "Delegation", body: "Hand off to a human when asked." });
-const instructions = prompt(identity, section.when(({ live }: { live: boolean }) => live, delegation));
-instructions.render({ name: "Ada", live: false }); // "You are Ada, a technical interviewer."
-```
-
-### Variants
-
-`variant` picks one section by a discriminator in the value. Every case shares one title (or tag), and the
-value's type is the union of the cases':
+`when` picks one branch or the other by a boolean value; with no second branch, nothing when it is
+false. `match` picks a case by a value's field and renders it with that value. A branch is a prompt,
+reused, or a function that builds one. Every branch's values are required, so a prompt's values
+don't change with its flags.
 
 ```ts
-const subject = variant({
-  variable: "policy",
-  discriminator: "mode",
-  cases: {
-    generate: section({ title: "Subject", body: "Write a concise subject." }),
-    fixed: section({ title: "Subject", body: "Use {subject} exactly.", variables: { subject: render.json<string>() } }),
-  },
-});
-prompt(subject).render({ policy: { mode: "fixed", subject: "Welcome" } });
-// '# Subject\n\nUse "Welcome" exactly.'
+const liveRules = prompt().add(section("Keeping the record").body("Note every answer."));
+
+prompt()
+  .when("live", liveRules)                         // live: true → liveRules
+  .when("strict", (p) => p.add(rules), (p) => p.add(tips))
+  .match({
+    on: "policy",                                  // the value
+    by: "mode",                                    // its field naming the case
+    cases: {
+      generate: (p) => p.add(section("Subject").body("Write a concise subject.")),
+      fixed: (p) => p.add(section("Subject").body("Use {subject}.", { subject: render.string() })),
+    },
+  })
+  .render({ live: true, strict: false, policy: { mode: "fixed", subject: "Welcome" } });
 ```
 
 ## API
 
-| Export                     | Kind     | What it is                                                       |
-| -------------------------- | -------- | ---------------------------------------------------------------- |
-| `section(definition)`      | function | One section: `{ id?, title?, level?, body, variables? }`, or `tag` in place of `title` and `level` |
-| `section.when(predicate, section)` | function | The section, rendered only when `predicate(values)` holds  |
-| `variant(definition)`      | function | One of `cases`, by `values[variable][discriminator]`              |
-| `prompt(...sections)`      | function | The sections composed, with `render(values)` and `headings`       |
-| `render`                   | object   | The built-in renderers (above)                                   |
-| `dedent(source)`           | function | Strips outer blank lines and common indentation                  |
-| `SECTION_ID`               | RegExp   | What a section's id must match: lower kebab-case                 |
-| `Renderer<Input, Output>`  | type     | `{ render, value, empty? }`: the shape of every renderer         |
-| `Section`, `PromptTemplate`, `Prompt` | type | A section, anything a prompt composes, a composed prompt |
-| `Variables`, `Inputs`      | type     | A renderer per placeholder, and the values they take             |
-| `Headings`                 | type     | How a reference reads (`# Coding`, `<coding>`), by section id    |
-| `UnionToIntersection`      | type     | A union's members as one intersection                            |
+| Export | Kind | What it is |
+| --- | --- | --- |
+| `section(title?)`, `section.tag(name)` | function | A section's draft: `.level(n)`, `.id(id)`, then `.body(text, renderers?)` |
+| `prompt()` | function | An empty prompt: `.add`, `.when`, `.match`, `.render` |
+| `render` | object | Starts a renderer: `of`, `string`, `number`, `list` |
+| `dedent(source)` | function | Strips outer blank lines and common indentation |
+| `SECTION_ID` | RegExp | What a section's id must match: lower kebab-case |
+| `Section<Values>`, `SectionDraft`, `Prompt<Values>` | type | A section, its draft, a prompt |
+| `Renderer<Input, Output>`, `ListRenderer<Input, Item>` | type | A renderer's chain, of a value or a list |
+| `RendererByName`, `ValuesOf<R>` | type | Renderers by placeholder, and the values they take |
+| `ReferenceById` | type | How a reference to each section reads, by its id |
 
 ## Design decisions
 
+- **Chains, as ok-or-error's `Result`.** Classes with private constructors, made by a function, each
+  method giving a new value. A step only some values take is typed so: `.level` on a titled
+  section, `.join` on a list of strings.
 - **Fail at declaration, not at render.** Prompts are declared once, at module load, so a mistake
-  throws at startup or in the first test. Only what a type can't promise (a value left out through
-  a cast, a `NaN`) throws at render.
+  throws at startup or in the first test. References are checked when the prompt renders, so a
+  section may refer to one added after it.
 - **A renderer per placeholder, no default.** Even `render.string()` is explicit, so how every value
   becomes text is decided, and reviewed, where the prompt is written.
-- **Markdown headings, or tags.** A prompt reads as a document, `# Output rules`, `# Tools`…,
-  opening with an untitled "You are…" identity, as LiveKit's prompting guide for voice agents lays
-  one out. Tags are chosen per section, not per prompt, so data can sit in a `<document>` inside a
-  Markdown prompt. Neither escapes its body: a value holding `</document>` renders as given.
+- **Headings or tags, per section.** A prompt reads as a document, opening with an untitled "You
+  are…", as LiveKit's prompting guide for voice agents lays one out; data can sit in a
+  `<document>` inside it. Neither escapes its body: a value holding `</document>` renders as given.
 - **Identity, not equality, for shared renderers.** Two sections sharing `{name}` must share the
   renderer instance, so the same value can't render two ways in one prompt.
 
