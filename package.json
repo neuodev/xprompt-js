@@ -1,6 +1,6 @@
 {
 	"name": "xprompt-js",
-	"version": "0.0.0",
+	"version": "1.0.0",
 	"description": "Declarative, typed prompts for TypeScript: Markdown sections, typed placeholders, checked at declaration.",
 	"keywords": [
 		"prompt",
