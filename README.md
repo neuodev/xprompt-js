@@ -120,7 +120,7 @@ Candidate: It reconciles payouts nightly.
 Interviewer: How do you handle retries?
 ```
 
-- **Chains, as Rust's `Result` reads.** Each step on its own line, each giving a new value: a
+- **Chains.** Each step on its own line, each giving a new value: a
   section, a prompt, a renderer. Nothing is mutated, so any step can be reused.
 - **Typed placeholders.** Each `{name}` needs a renderer, and the prompt's values are typed from
   them: a missing renderer, a misspelled name or a missing value is a compile error.

@@ -45,7 +45,7 @@ export class Renderer<Input, Output = string> {
 	}
 
 	/**
-	 * The output turned into something else by `fn`, as Rust's `map` turns a value:
+	 * The output turned into something else by `fn`:
 	 *   render.of<User>().map((user) => user.name)                    → renders "Ada"
 	 *   render.of<boolean>().map((done) => (done ? "final" : "draft")) → renders "final" for true
 	 */
