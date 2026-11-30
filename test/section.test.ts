@@ -4,68 +4,58 @@ import { render } from "@/render";
 import { section } from "@/section";
 
 describe("section", () => {
-	it("renders an untitled section as its body alone", () => {
-		const compiled = section({ body: "You are a helpful assistant." });
+	it("renders a bare section as its body alone", () => {
+		const identity = section().body("You are a helpful assistant.");
 
-		expect(compiled.render({})).toBe("You are a helpful assistant.");
-		expect(compiled.title).toBeNull();
-		expect(compiled.id).toBeNull();
-		expect(compiled.heading).toBeNull();
-		expect(compiled.variables.size).toBe(0);
+		expect(identity.render({})).toBe("You are a helpful assistant.");
+		expect(identity.id).toBeNull();
+		expect(identity.reference).toBeNull();
+		expect(identity.rendererByName.size).toBe(0);
 	});
 
 	it("renders a titled section under a Markdown heading", () => {
-		const compiled = section({ title: "Output rules", body: "Respond in plain text." });
+		const rules = section("Output rules").body("Respond in plain text.");
 
-		expect(compiled.render({})).toBe("# Output rules\n\nRespond in plain text.");
+		expect(rules.render({})).toBe("# Output rules\n\nRespond in plain text.");
 	});
 
 	it("dedents its body, never its values", () => {
-		const compiled = section({
-			title: "Dialog",
-			body: `
+		const dialog = section("Dialog").body(
+			`
 				Before
 				{dialog}
 				After
 			`,
-			variables: { dialog: render.string() },
-		});
+			{ dialog: render.string() },
+		);
 
-		expect(compiled.render({ dialog: "line one\n  line two" })).toBe(
+		expect(dialog.render({ dialog: "line one\n  line two" })).toBe(
 			"# Dialog\n\nBefore\nline one\n  line two\nAfter",
 		);
 	});
 
-	it("renders a sub-section under its level's heading, its title filled from its values", () => {
-		const compiled = section({
-			level: 2,
-			title: "Repository {n}: {name}",
-			body: "Stars: {stars}",
-			variables: { n: render.number(), name: render.string(), stars: render.number() },
+	it("fills its title's placeholders from the same values as its body", () => {
+		const repository = section("Repository {n}: {name}").level(2).body("Stars: {stars}", {
+			n: render.number(),
+			name: render.string(),
+			stars: render.number(),
 		});
 
-		expect(compiled.render({ n: 1, name: "ledger", stars: 12 })).toBe(
+		expect(repository.render({ n: 1, name: "ledger", stars: 12 })).toBe(
 			"## Repository 1: ledger\n\nStars: 12",
 		);
 	});
 
 	it("renders a list of values as sub-sections, a section rendering each", () => {
-		const repository = section({
-			level: 2,
-			title: "Repository {name}",
-			body: "Stars: {stars}",
-			variables: { name: render.string(), stars: render.number() },
-		});
-		const repositories = section({
-			title: "Repositories",
-			body: "{repositories}",
-			variables: {
-				repositories: render
-					.list<{ name: string; stars: number }>()
-					.map(repository.render)
-					.join("\n\n")
-					.unwrapOr("(none)"),
-			},
+		const repository = section("Repository {name}")
+			.level(2)
+			.body("Stars: {stars}", { name: render.string(), stars: render.number() });
+		const repositories = section("Repositories").body("{repositories}", {
+			repositories: render
+				.list<{ name: string; stars: number }>()
+				.map(repository.render)
+				.join("\n\n")
+				.unwrapOr("(none)"),
 		});
 
 		expect(
@@ -82,86 +72,95 @@ describe("section", () => {
 	});
 
 	it("fills a repeated placeholder each time", () => {
-		const compiled = section({ body: "{value} / {value}", variables: { value: render.string() } });
+		const twice = section().body("{value} / {value}", { value: render.string() });
 
-		expect(compiled.render({ value: "same" })).toBe("same / same");
+		expect(twice.render({ value: "same" })).toBe("same / same");
 	});
 
-	it("refuses a placeholder without a renderer, in its body or title", () => {
-		expect(() => section({ body: "{missing}" })).toThrow(
+	it("leaves its references as written, for a prompt to read", () => {
+		const flow = section("Flow").body("As @coding says.");
+
+		expect(flow.render({})).toBe("# Flow\n\nAs @coding says.");
+		expect(flow.listReferences()).toEqual(["coding"]);
+		expect(flow.renderInPrompt({}, new Map([["coding", "# Coding"]]))).toBe(
+			"# Flow\n\nAs # Coding says.",
+		);
+	});
+});
+
+describe("a section's placeholders", () => {
+	it("refuse a placeholder without a renderer, in the types and at once", () => {
+		// @ts-expect-error: {missing} has no renderer
+		expect(() => section().body("{missing}")).toThrow(
 			"Prompt placeholder {missing} has no renderer",
 		);
-		expect(() => section({ title: "Repository {n}", body: "" })).toThrow(
+		// @ts-expect-error: {n} has no renderer
+		expect(() => section("Repository {n}").body("")).toThrow(
 			"Prompt placeholder {n} has no renderer",
 		);
 	});
 
-	it("refuses a renderer without a placeholder", () => {
-		expect(() => section({ body: "plain", variables: { unused: render.string() } })).toThrow(
+	it("refuse a renderer without a placeholder, in the types and at once", () => {
+		// @ts-expect-error: unused has no placeholder
+		expect(() => section().body("plain", { unused: render.string() })).toThrow(
 			"Prompt renderer unused has no placeholder",
 		);
 	});
 
-	it("refuses a heading level Markdown has not", () => {
-		expect(() => section({ level: 0, title: "Top", body: "" })).toThrow(
-			"Prompt heading level 0 is not 1 to 6",
-		);
-		expect(() => section({ level: 7, title: "Deep", body: "" })).toThrow(/level 7/);
-		expect(() => section({ level: 1.5, title: "Half", body: "" })).toThrow(/level 1.5/);
+	it("are checked at once alone for a text known only at runtime", () => {
+		const text: string = "{count}";
+
+		expect(() => section().body(text, {})).toThrow("Prompt placeholder {count} has no renderer");
 	});
 
-	it("refuses a title that is not one clean line", () => {
-		expect(() => section({ title: "", body: "" })).toThrow("Prompt title  is invalid");
-		expect(() => section({ title: "# Nested", body: "" })).toThrow(
-			"Prompt title # Nested is invalid",
-		);
-		expect(() => section({ title: "Two\nlines", body: "" })).toThrow(
-			"Prompt title Two\nlines is invalid",
-		);
-		expect(() => section({ title: " Padded", body: "" })).toThrow(
-			"Prompt title  Padded is invalid",
-		);
-		expect(section({ title: "A", body: "" }).title).toBe("A");
+	it("take only a renderer that ends in a string, in the types", () => {
+		const user = render.of<{ id: number }>();
+
+		// @ts-expect-error: the renderer gives an object, not text
+		expect(() => section().body("{user}", { user })).not.toThrow();
 	});
 
-	it("refuses a missing value", () => {
-		const compiled = section({ body: "{value}", variables: { value: render.string() } });
+	it("refuse a missing value", () => {
+		const value = section().body("{value}", { value: render.string() });
 
-		expect(() => Reflect.apply(compiled.render, undefined, [{}])).toThrow(
+		expect(() => Reflect.apply(value.render, undefined, [{}])).toThrow(
 			"Prompt value value is missing",
 		);
 	});
 });
 
+describe("a section's title and level", () => {
+	it("refuse a title that is not one clean line", () => {
+		expect(() => section("")).toThrow("Prompt title  is invalid");
+		expect(() => section("# Nested")).toThrow("Prompt title # Nested is invalid");
+		expect(() => section("Two\nlines")).toThrow("Prompt title Two\nlines is invalid");
+		expect(() => section(" Padded")).toThrow("Prompt title  Padded is invalid");
+	});
+
+	it("refuse a heading level Markdown has not", () => {
+		expect(() => section("Top").level(0)).toThrow("Prompt heading level 0 is not 1 to 6");
+		expect(() => section("Deep").level(7)).toThrow(/level 7/);
+		expect(() => section("Half").level(1.5)).toThrow(/level 1.5/);
+	});
+});
+
 describe("a tagged section", () => {
 	it("wraps its body in its tag", () => {
-		const compiled = section({
-			tag: "dialog",
-			body: `
+		const dialog = section.tag("dialog").body(
+			`
 				Before
 				{dialog}
 			`,
-			variables: { dialog: render.string() },
-		});
+			{ dialog: render.string() },
+		);
 
-		expect(compiled.render({ dialog: "line one" })).toBe("<dialog>\nBefore\nline one\n</dialog>");
-		expect(compiled.tag).toBe("dialog");
-		expect(compiled.title).toBeNull();
-		expect(compiled.heading).toBeNull();
+		expect(dialog.render({ dialog: "line one" })).toBe("<dialog>\nBefore\nline one\n</dialog>");
 	});
 
 	it("renders a list of values as tags inside another's", () => {
-		const repository = section({
-			tag: "repository",
-			body: "Name: {name}",
-			variables: { name: render.string() },
-		});
-		const repositories = section({
-			tag: "repositories",
-			body: "{repositories}",
-			variables: {
-				repositories: render.list<{ name: string }>().map(repository.render).join(),
-			},
+		const repository = section.tag("repository").body("Name: {name}", { name: render.string() });
+		const repositories = section.tag("repositories").body("{repositories}", {
+			repositories: render.list<{ name: string }>().map(repository.render).join(),
 		});
 
 		expect(repositories.render({ repositories: [{ name: "ledger" }, { name: "dotfiles" }] })).toBe(
@@ -174,103 +173,34 @@ describe("a tagged section", () => {
 		);
 	});
 
-	it("is referred to by its tag's opening", () => {
-		const commits = section({ id: "their-commits", tag: "commits", body: "" });
-
-		expect(commits.heading).toBe("<commits>");
-	});
-
-	it("refuses an invalid tag, and a title or level beside a tag", () => {
-		expect(() => section({ tag: "two words", body: "" })).toThrow(
-			"Prompt tag two words is invalid",
-		);
-		// @ts-expect-error: a title or a tag, not both
-		expect(() => section({ tag: "rules", title: "Rules", body: "" })).toThrow(
-			"Prompt section rules takes a title or a tag, not both",
-		);
+	it("refuses an invalid tag, and takes no level", () => {
+		expect(() => section.tag("two words")).toThrow("Prompt tag two words is invalid");
 		// @ts-expect-error: a tag takes no level
-		expect(() => section({ tag: "rules", level: 2, body: "" })).toThrow(
-			"Prompt section rules has a tag, so it takes no level",
-		);
+		expect(() => section.tag("rules").level(2)).not.toThrow();
 	});
 });
 
 describe("a section's id", () => {
-	it("gives the section a heading, as others refer to it", () => {
-		const commits = section({ id: "their-commits", level: 2, title: "Their commits", body: "" });
+	it("is referred to by its heading, or its tag's opening", () => {
+		const commits = section("Their commits").level(2).id("commits").body("");
+		const rules = section.tag("rules").id("rules").body("");
 
-		expect(commits.id).toBe("their-commits");
-		expect(commits.heading).toBe("## Their commits");
+		expect(commits.id).toBe("commits");
+		expect(commits.reference).toBe("## Their commits");
+		expect(rules.reference).toBe("<rules>");
 	});
 
-	it("refuses an id that is not kebab-case, without a title, or with a varying title", () => {
-		expect(() => section({ id: "Job", title: "Job", body: "" })).toThrow(
-			"Prompt section id Job is not kebab-case",
-		);
-		expect(() => section({ id: "identity", body: "You are…" })).toThrow(
-			"Prompt section identity has an id but no title or tag",
-		);
+	it("refuses an id that is not kebab-case, or one on a title with placeholders", () => {
+		expect(() => section("Job").id("Job")).toThrow("Prompt section id Job is not kebab-case");
 		expect(() =>
-			section({
-				id: "repository",
-				title: "Repository {name}",
-				body: "",
-				variables: { name: render.string() },
-			}),
+			section("Repository {name}").id("repository").body("", { name: render.string() }),
 		).toThrow("Prompt section repository has an id, so its title takes no placeholder");
 	});
-});
 
-describe("section.within", () => {
-	const headings = new Map([["coding", "# Coding"]]);
-
-	it("reads each @id in its body as that section's heading", () => {
-		const flow = section({ title: "Flow", body: "Hold it as @coding says." });
-
-		expect(flow.within(headings).render({})).toBe("# Flow\n\nHold it as # Coding says.");
-	});
-
-	it("is the same section when its body refers to none", () => {
-		const plain = section({ body: "Begin." });
-
-		expect(plain.within(headings)).toBe(plain);
-	});
-
-	it("never reads values for references", () => {
-		const note = section({ body: "About {code}", variables: { code: render.string() } });
-
-		expect(note.within(headings).render({ code: "@coding" })).toBe("About @coding");
-	});
-
-	it("refuses a reference to an id it is not given", () => {
-		const flow = section({ body: "As @review says." });
-
-		expect(() => flow.within(headings)).toThrow(
-			"Prompt refers to @review, the id of none of its sections",
+	it("refuses an id on a bare section, which has nothing to refer to", () => {
+		// @ts-expect-error: a bare section has no heading to refer to
+		expect(() => section().id("identity").body("You are…")).toThrow(
+			"Prompt section identity has an id but no title or tag",
 		);
-	});
-});
-
-describe("section.when", () => {
-	const rules = section({
-		title: "Rules",
-		body: "Ask {count} questions, as @coding says.",
-		variables: { count: render.number() },
-	});
-	const strict = section.when(({ strict }: { strict: boolean }) => strict, rules);
-	const headings = new Map([["coding", "# Coding"]]);
-
-	it("renders the section when its values call for it, and nothing otherwise", () => {
-		const resolved = strict.within(headings);
-
-		expect(resolved.render({ strict: true, count: 3 })).toBe(
-			"# Rules\n\nAsk 3 questions, as # Coding says.",
-		);
-		expect(resolved.render({ strict: false, count: 3 })).toBe("");
-	});
-
-	it("keeps what the section declares, for the prompt's own checks", () => {
-		expect(strict.title).toBe("Rules");
-		expect(strict.variables).toBe(rules.variables);
 	});
 });

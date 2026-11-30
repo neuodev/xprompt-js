@@ -1,99 +1,84 @@
 /**
- * Sections: a body of static text under a Markdown heading or wrapped in an XML-like tag, with a
- * renderer for each placeholder, its input type inferred from them. `section.when` renders one only
- * when its values call for it. A declaration fails at once: a placeholder without a renderer, a
- * renderer without a placeholder, an invalid title, tag, level or id.
+ * Sections: static text under a Markdown heading, in an XML-like tag, or bare, with a renderer for
+ * each placeholder. A section is declared as a chain: what frames it, then its body. A declaration
+ * fails at once: a placeholder without a renderer, a renderer without a placeholder, an invalid
+ * title, tag, level or id.
  *
- *   const rules = section({
- *     title: "Rules",
- *     body: "Ask {count} questions.",
- *     variables: { count: render.number() },
- *   });
- *   rules.render({ count: 3 })   → "# Rules\n\nAsk 3 questions."
- *   with `tag: "rules"` in place of its title → "<rules>\nAsk 3 questions.\n</rules>"
+ *   section("Rules").body("Ask {count} questions.", { count: render.number() })
+ *     .render({ count: 3 })                            → "# Rules\n\nAsk 3 questions."
+ *   section.tag("rules").body("Be brief.").render({})  → "<rules>\nBe brief.\n</rules>"
+ *   section().body("You are Ada.").render({})          → "You are Ada."
  */
 import { dedent } from "@/dedent";
-import { checkPlaceholders, fillPlaceholders, listPlaceholders } from "@/placeholder";
-import { type Headings, resolveReferences, SECTION_ID } from "@/reference";
+import {
+	checkPlaceholders,
+	fillPlaceholders,
+	listPlaceholders,
+	type PlaceholdersOf,
+	type RendererByName,
+	type RenderersFor,
+} from "@/placeholder";
+import { listReferences, type ReferenceById, resolveReferences, SECTION_ID } from "@/reference";
 import type { Renderer } from "@/render";
-import { openTag, readTag, wrapInTag } from "@/tag";
+import { checkTag, openTag, wrapInTag } from "@/tag";
 
-/** A renderer per placeholder, as a section declares them: { count: render.number() }. */
-export type Variables = Record<string, Renderer<unknown>>;
+/** A renderer per placeholder, as `body` is given them: { count: render.number() }. */
+export type Renderers = Record<string, Renderer<unknown>>;
 
-/**
- * The values a section's renderers take, by placeholder: { count: render.number() } →
- * { count: number }; none for a section that declares no variables.
- */
-export type Inputs<V extends Variables | undefined> = V extends Variables
-	? { [K in keyof V]: V[K] extends Renderer<infer T> ? T : never }
-	: Record<never, never>;
-
-/** One compiled section, or what stands for one (a variant, a section left in or out). */
-export type PromptTemplate<I extends object> = {
-	/** The section's heading; null for untitled or tagged text, such as the opening identity. */
-	readonly title: string | null;
-	/** The tag its body is wrapped in, "rules" for <rules>…</rules>; null for an untagged section. */
-	readonly tag: string | null;
-	/** The id other sections refer to it by, as @id; null for a section nothing refers to. */
-	readonly id: string | null;
-	/**
-	 * How a reference to it reads, for a section with an id: its heading, "# Their commits", or its
-	 * tag's opening, "<their-commits>"; null otherwise.
-	 */
-	readonly heading: string | null;
-	/** Its renderers by placeholder, which `prompt` checks across its sections. */
-	readonly variables: ReadonlyMap<string, Renderer<unknown>>;
-	/** The section's text, its heading and body filled from the values. */
-	render(values: I): string;
-	/**
-	 * The same section with each @id in its own text read as that section's heading, as `prompt`
-	 * composes it: "as @coding says" → "as # Coding says". Values are never read for references.
-	 */
-	within(headings: Headings): PromptTemplate<I>;
+/** The values renderers take, by placeholder: { count: render.number() } → { count: number }. */
+export type ValuesOf<Given extends Renderers> = {
+	[Name in keyof Given]: Given[Name] extends Renderer<infer Value> ? Value : never;
 };
 
-/**
- * A declared section. Its `render` needs no `this`, so a list of values renders as sub-sections:
- * render.list<Repo>().map(repository.render).join("\n\n") renders one `## Repository {n}` per item.
- */
-export type Section<I extends object> = PromptTemplate<I>;
+/** A section under a Markdown heading: "## Rules" is { title: "Rules", level: 2 }. */
+type HeadingFrame = { kind: "heading"; title: string; level: number };
 
-/** What `section` is given: a title, a tag or neither, never both. */
-type SectionDefinition<V extends Variables | undefined> = {
-	/**
-	 * The id other sections refer to this one by, as @id, so they name it as its heading or tag
-	 * reads, and a title changed changes both: lower kebab-case, "their-commits". The title of a
-	 * section with an id holds no placeholder, so its heading reads the same every time.
-	 */
-	id?: string;
-	/** The text under the heading or inside the tag, dedented: "Ask {count} questions." */
+/** A section wrapped in an XML-like tag: <rules>…</rules> is { tag: "rules" }. */
+type TagFrame = { kind: "tag"; tag: string };
+
+/** Untitled text, such as a prompt's opening "You are…". */
+type BareFrame = { kind: "bare" };
+
+/** What sets a section's text apart, by its kind. */
+type FrameByKind = { heading: HeadingFrame; tag: TagFrame; bare: BareFrame };
+
+/** A kind of frame: "heading", "tag" or "bare". */
+type FrameKind = keyof FrameByKind;
+
+/** What frames the text, of any kind. */
+type Frame = FrameByKind[FrameKind];
+
+/** What a draft holds until its body is given. */
+type DraftState<Kind extends FrameKind> = {
+	/** What frames the text. */
+	frame: FrameByKind[Kind];
+	/** The id others refer to it by, as @id; null for a section nothing refers to. */
+	id: string | null;
+};
+
+/** What a section is made of, as its draft and body declared it. */
+type Declaration = {
+	/** What frames the text. */
+	frame: Frame;
+	/** The id others refer to it by; null for a section nothing refers to. */
+	id: string | null;
+	/** How a reference to it reads: "# Coding", "<rules>"; null for a section without an id. */
+	reference: string | null;
+	/** The text, dedented, with its placeholders and references as written. */
 	body: string;
 	/** A renderer per placeholder of the title and body. */
-	variables?: V;
-} & (Headed | Tagged);
-
-/** A section under a Markdown heading, or untitled text. */
-type Headed = {
-	/** The heading, which may hold placeholders: "Repository {n}: {name}". None for untitled text. */
-	title?: string;
-	/** The heading's level: 1 for `#`, the default; 2 for a sub-section's `##`; up to 6. */
-	level?: number;
-	/** No tag: a section has a title or a tag, not both. */
-	tag?: undefined;
+	rendererByName: RendererByName;
 };
 
-/** A section wrapped in an XML-like tag. */
-type Tagged = {
-	/** The tag's name: "rules" wraps the body in <rules>…</rules>. */
-	tag: string;
-	/** No title: a section has a title or a tag, not both. */
-	title?: undefined;
-	/** No level: a tag has none, a sub-section being a tag inside another's body. */
-	level?: undefined;
-};
+/**
+ * The renderers `body` takes after its text, one per placeholder and none besides, which the types
+ * check; left out for a text without placeholders.
+ */
+type RenderersArgument<Names extends string, Given> = [Names] extends [never]
+	? [renderers?: Given & RenderersFor<Names, Given>]
+	: [renderers: Given & RenderersFor<Names, Given>];
 
-/** The heading level a section has unless it says otherwise: `#`. */
+/** The heading level a section has unless `level` says otherwise: `#`. */
 const TOP_LEVEL = 1;
 
 /** The deepest heading Markdown has: `######`. */
@@ -102,132 +87,145 @@ const MAX_LEVEL = 6;
 /** A title: one line that neither starts a heading itself nor has outer whitespace. */
 const TITLE = /^[^\s#](?:[^\n]*\S)?$/u;
 
-/** What a section left out renders as: nothing, which `prompt` drops. */
-export const LEFT_OUT = "";
-
 /**
- * Declares one prompt section: titled at a heading level, wrapped in a tag, or neither. Its title
- * fills its placeholders from the same values as its body; a tag takes none.
- *
- *   section({ body: "You are a helpful assistant." }).render({})
- *     → "You are a helpful assistant."
- *   section({ level: 2, title: "Repository {n}", body: "Name: {name}", variables })
- *     .render({ n: 1, name: "ledger" })   → "## Repository 1\n\nName: ledger"
- *   section({ tag: "repository", body: "Name: {name}", variables })
- *     .render({ name: "ledger" })         → "<repository>\nName: ledger\n</repository>"
+ * A section being declared: what frames it, and its id, until `body` gives its text. `Title` is its
+ * title as written, so the types know its placeholders. Drafts come from `section`, never `new`.
  */
-export function section<const V extends Variables | undefined = undefined>(
-	definition: SectionDefinition<V>,
-): Section<Inputs<V>> {
-	const title = readTitle(definition.title);
-	const tag = readTag(definition.tag);
-	checkTagged({ tag, title, level: definition.level });
-	const level = readLevel(definition.level);
-	const id = readId(definition.id);
-	const heading = buildHeading({ id, title, tag, level });
-	const body = dedent(definition.body);
-	const variables = mapVariables(definition.variables);
-	checkPlaceholders(title === null ? body : `${title}\n${body}`, variables);
+export class SectionDraft<Kind extends FrameKind, Title extends string> {
+	private constructor(private readonly state: DraftState<Kind>) {}
 
-	/** The body with its placeholders filled, wrapped in its tag or under its heading, if any. */
-	const fill = (values: Inputs<V>): string => {
-		const filled = fillPlaceholders(body, variables, values);
-		if (tag !== null) return wrapInTag({ tag, body: filled });
-		if (title === null) return filled;
-		return writeTitled({ title: fillPlaceholders(title, variables, values), level, body: filled });
-	};
-	const declared: Section<Inputs<V>> = {
-		title,
-		tag,
-		id,
-		heading,
-		variables,
-		render: fill,
-		within: (headings) => {
-			const resolved = resolveReferences(body, headings);
-			if (resolved === body) return declared;
-			return section({ ...definition, body: resolved });
-		},
-	};
-	return declared;
-}
+	/** A draft of a section framed by `frame`, without an id. */
+	static from<Kind extends FrameKind, Title extends string>(
+		frame: FrameByKind[Kind],
+	): SectionDraft<Kind, Title> {
+		return new SectionDraft({ frame, id: null });
+	}
 
-/** The title, or null for untitled text; one that is not a single clean line throws. */
-function readTitle(title: string | undefined): string | null {
-	if (title === undefined) return null;
-	if (!TITLE.test(title)) throw new Error(`Prompt title ${title} is invalid`);
-	return title;
-}
+	/**
+	 * The heading's level: 2 for a sub-section's `##`, up to 6; 1, `#`, unless given. One Markdown
+	 * has not throws:
+	 *   section("Repository").level(2)   → "## Repository"
+	 *   section("Repository").level(7)   → throws: not 1 to 6
+	 */
+	level(this: SectionDraft<"heading", Title>, level: number): SectionDraft<"heading", Title> {
+		if (!Number.isInteger(level) || level < TOP_LEVEL || level > MAX_LEVEL)
+			throw new Error(`Prompt heading level ${level} is not ${TOP_LEVEL} to ${MAX_LEVEL}`);
+		return new SectionDraft({ ...this.state, frame: { ...this.state.frame, level } });
+	}
 
-/** The heading's level, 1 unless given; one Markdown has not (0, 7, 1.5) throws. */
-function readLevel(level: number | undefined): number {
-	if (level === undefined) return TOP_LEVEL;
-	if (!Number.isInteger(level) || level < TOP_LEVEL || level > MAX_LEVEL)
-		throw new Error(`Prompt heading level ${level} is not ${TOP_LEVEL} to ${MAX_LEVEL}`);
-	return level;
+	/**
+	 * The id other sections refer to this one by, as @id, reading as its heading or tag, so a title
+	 * changed changes every mention: lower kebab-case. A bare section has no heading to refer to.
+	 *   section("Their commits").id("commits")   → "@commits" reads "# Their commits"
+	 *   section("Coding").id("Coding")           → throws: not kebab-case
+	 */
+	id<Framed extends "heading" | "tag">(
+		this: SectionDraft<Framed, Title>,
+		id: string,
+	): SectionDraft<Framed, Title> {
+		if (!SECTION_ID.test(id)) throw new Error(`Prompt section id ${id} is not kebab-case`);
+		return new SectionDraft({ ...this.state, id });
+	}
+
+	/**
+	 * The section, with its text: dedented, so it can be written indented in code, and a renderer for
+	 * each placeholder of its title and text, matched both ways by the types and at once:
+	 *   section("Rules").body("Ask {count}.", { count: render.number() })   → Section<{ count: number }>
+	 *   section("Rules").body("Ask {count}.")                               → type error, and throws
+	 */
+	body<const Text extends string, const Given extends Renderers = Record<never, never>>(
+		text: Text,
+		...renderers: RenderersArgument<PlaceholdersOf<Title | Text>, Given>
+	): Section<ValuesOf<Given>> {
+		const body = dedent(text);
+		const rendererByName = mapRenderers(renderers.at(0));
+		checkPlaceholders(joinTitle(this.state.frame, body), rendererByName);
+		const reference = buildReference(this.state);
+		return Section.from({ ...this.state, reference, body, rendererByName });
+	}
 }
 
 /**
- * Throws when a tagged section also has a title or a level, which only a heading has; the types
- * refuse both, so this guards callers that skip them.
- *
- *   { tag: "rules", title: "Rules" } → throws: a title or a tag, not both
- *   { tag: "rules", level: 2 }       → throws: a tag takes no level
+ * A declared section: its text, filled from typed values. A prompt composes sections; sections come
+ * from `section`, never `new`.
  */
-function checkTagged({
-	tag,
-	title,
-	level,
-}: {
-	/** The section's tag, read by readTag. */
-	tag: string | null;
-	/** The section's title, read by readTitle. */
-	title: string | null;
-	/** The heading level it was given, if any. */
-	level: number | undefined;
-}): void {
-	if (tag === null) return;
-	if (title !== null) throw new Error(`Prompt section ${tag} takes a title or a tag, not both`);
-	if (level !== undefined) throw new Error(`Prompt section ${tag} has a tag, so it takes no level`);
+export class Section<Values extends object> {
+	private constructor(private readonly declaration: Declaration) {}
+
+	/** The section `declaration` declares. */
+	static from<Values extends object>(declaration: Declaration): Section<Values> {
+		return new Section(declaration);
+	}
+
+	/** The id others refer to it by, as @id; null for a section nothing refers to. */
+	get id(): string | null {
+		return this.declaration.id;
+	}
+
+	/** How a reference to it reads: "# Coding", "<rules>"; null for a section without an id. */
+	get reference(): string | null {
+		return this.declaration.reference;
+	}
+
+	/** Its renderers by placeholder, which a prompt checks across its sections. */
+	get rendererByName(): RendererByName {
+		return this.declaration.rendererByName;
+	}
+
+	/** The ids its text refers to: "as @coding says" → ["coding"]. */
+	listReferences(): string[] {
+		return listReferences(this.declaration.body);
+	}
+
+	/**
+	 * The section's text for its values. Its references stay as written: a prompt reads them. An
+	 * arrow, so it can be handed on: render.list<Repo>().map(repository.render).
+	 *   section("Rules").body("Ask {count}.", { count }).render({ count: 3 }) → "# Rules\n\nAsk 3."
+	 */
+	readonly render = (values: Values): string => this.fill(values, this.declaration.body);
+
+	/**
+	 * The section's text within a prompt: each @id read as `referenceById` says.
+	 *   "Follow @rules.", { rules: "<rules>" } → "Follow <rules>."
+	 */
+	renderInPrompt(values: object, referenceById: ReferenceById): string {
+		return this.fill(values, resolveReferences(this.declaration.body, referenceById));
+	}
+
+	/** The body with its placeholders filled, framed: under its heading, in its tag, or bare. */
+	private fill(values: object, body: string): string {
+		const text = fillPlaceholders(body, this.declaration.rendererByName, values);
+		const frame = this.declaration.frame;
+		if (frame.kind === "bare") return text;
+		if (frame.kind === "tag") return wrapInTag({ tag: frame.tag, body: text });
+		const title = fillPlaceholders(frame.title, this.declaration.rendererByName, values);
+		return `${writeHeading({ title, level: frame.level })}\n\n${text}`;
+	}
 }
 
-/** The section's id, or null for one nothing refers to; one not in kebab-case throws. */
-function readId(id: string | undefined): string | null {
-	if (id === undefined) return null;
-	if (!SECTION_ID.test(id)) throw new Error(`Prompt section id ${id} is not kebab-case`);
-	return id;
+/** The text whose placeholders need renderers: a heading's title and the body; the body alone. */
+function joinTitle(frame: Frame, body: string): string {
+	if (frame.kind !== "heading") return body;
+	return `${frame.title}\n${body}`;
 }
 
 /**
- * How a reference to a section with an id reads: its heading, or its tag's opening; null for a
- * section with no id. An id needs a tag, or a title without placeholders, so a reference reads the
- * same every time.
+ * How a reference to a section reads: its heading or its tag's opening; null for a section with no
+ * id. An id needs a title without placeholders, so a reference reads the same every time.
  *
- *   { id: "commits", title: "Their commits", level: 2 } → "## Their commits"
- *   { id: "commits", tag: "commits" }                   → "<commits>"
- *   { id: null, … }                                     → null
+ *   { id: "commits", frame: ## Their commits }   → "## Their commits"
+ *   { id: "rules", frame: <rules> }              → "<rules>"
+ *   { id: null, … }                              → null
  */
-function buildHeading({
-	id,
-	title,
-	tag,
-	level,
-}: {
-	/** The section's id, read by readId. */
-	id: string | null;
-	/** The section's title, read by readTitle. */
-	title: string | null;
-	/** The section's tag, read by readTag. */
-	tag: string | null;
-	/** The heading's level, read by readLevel. */
-	level: number;
-}): string | null {
-	if (id === null) return null;
-	if (tag !== null) return openTag(tag);
-	if (title === null) throw new Error(`Prompt section ${id} has an id but no title or tag`);
-	if (listPlaceholders(title).length > 0)
-		throw new Error(`Prompt section ${id} has an id, so its title takes no placeholder`);
-	return writeHeading({ title, level });
+function buildReference(state: DraftState<FrameKind>): string | null {
+	if (state.id === null) return null;
+	const frame = state.frame;
+	if (frame.kind === "tag") return openTag(frame.tag);
+	if (frame.kind === "bare")
+		throw new Error(`Prompt section ${state.id} has an id but no title or tag`);
+	if (listPlaceholders(frame.title).length > 0)
+		throw new Error(`Prompt section ${state.id} has an id, so its title takes no placeholder`);
+	return writeHeading(frame);
 }
 
 /** A Markdown heading: { title: "Rules", level: 2 } → "## Rules". */
@@ -235,45 +233,39 @@ function writeHeading({ title, level }: { title: string; level: number }): strin
 	return `${"#".repeat(level)} ${title}`;
 }
 
-/** The body under its heading, a blank line between: "# Rules\n\nAsk 3 questions." */
-function writeTitled({
-	title,
-	level,
-	body,
-}: {
-	title: string;
-	level: number;
-	body: string;
-}): string {
-	return `${writeHeading({ title, level })}\n\n${body}`;
-}
-
-/** The renderers by placeholder; a section that declares none has an empty map. */
-function mapVariables(variables: Variables | undefined): Map<string, Renderer<unknown>> {
-	if (variables === undefined) return new Map();
-	return new Map(Object.entries(variables));
+/** The renderers by placeholder; a section given none has an empty map. */
+function mapRenderers(renderers: Renderers | undefined): RendererByName {
+	if (renderers === undefined) return new Map();
+	return new Map(Object.entries(renderers));
 }
 
 /**
- * Renders the section only when `included` holds for the values; left out, `prompt` leaves no gap
- * for it. It keeps what the section declares, so the prompt's checks still see it.
+ * Starts declaring a section: under a Markdown heading with this title, which may hold
+ * placeholders, or bare without one. `section.tag` starts one in an XML-like tag.
  *
- *   prompt(identity, section.when(({ live }) => live, delegation)).render({ live: false })
- *     → identity's text alone
+ *   section("Repository {name}")   → "# Repository ledger" for { name: "ledger" }
+ *   section()                      → its body alone: the opening "You are…"
+ *   section(" Padded")             → throws: a title is one clean line
  */
-function whenIncluded<P extends object, I extends object>(
-	included: (values: P) => boolean,
-	template: PromptTemplate<I>,
-): PromptTemplate<P & I> {
-	return {
-		...template,
-		within: (headings) => whenIncluded(included, template.within(headings)),
-		render: (values) => {
-			const called = included(values);
-			if (!called) return LEFT_OUT;
-			return template.render(values);
-		},
-	};
+export function section(): SectionDraft<"bare", "">;
+export function section<const Title extends string>(title: Title): SectionDraft<"heading", Title>;
+export function section(
+	title?: string,
+): SectionDraft<"bare", ""> | SectionDraft<"heading", string> {
+	if (title === undefined) return SectionDraft.from<"bare", "">({ kind: "bare" });
+	if (!TITLE.test(title)) throw new Error(`Prompt title ${title} is invalid`);
+	return SectionDraft.from<"heading", string>({ kind: "heading", title, level: TOP_LEVEL });
 }
 
-section.when = whenIncluded;
+/**
+ * Starts declaring a section in an XML-like tag, which takes no level (nest tags by putting sections
+ * in another's body) and no placeholders:
+ *   section.tag("rules").body("Be brief.")   → "<rules>\nBe brief.\n</rules>"
+ *   section.tag("two words")                 → throws: not a tag's name
+ */
+function startTagged(tag: string): SectionDraft<"tag", ""> {
+	checkTag(tag);
+	return SectionDraft.from<"tag", "">({ kind: "tag", tag });
+}
+
+section.tag = startTagged;

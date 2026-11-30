@@ -1,24 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { openTag, readTag, wrapInTag } from "@/tag";
+import { checkTag, openTag, wrapInTag } from "@/tag";
 
-describe("readTag", () => {
+describe("checkTag", () => {
 	it("takes a name as XML writes one", () => {
-		expect(["rules", "their-commits", "doc.v2", "_x", "Rules2"].map(readTag)).toEqual([
-			"rules",
-			"their-commits",
-			"doc.v2",
-			"_x",
-			"Rules2",
-		]);
-		expect(readTag(undefined)).toBeNull();
+		const names = ["rules", "their-commits", "doc.v2", "_x", "Rules2"];
+
+		expect(() => names.map((name) => checkTag(name))).not.toThrow();
 	});
 
 	it("refuses a name XML would not take", () => {
-		expect(() => readTag("2nd")).toThrow("Prompt tag 2nd is invalid");
-		expect(() => readTag("a b")).toThrow("Prompt tag a b is invalid");
-		expect(() => readTag("<rules>")).toThrow("Prompt tag <rules> is invalid");
-		expect(() => readTag("")).toThrow("Prompt tag  is invalid");
+		expect(() => checkTag("2nd")).toThrow("Prompt tag 2nd is invalid");
+		expect(() => checkTag("a b")).toThrow("Prompt tag a b is invalid");
+		expect(() => checkTag("<rules>")).toThrow("Prompt tag <rules> is invalid");
+		expect(() => checkTag("")).toThrow("Prompt tag  is invalid");
 	});
 });
 

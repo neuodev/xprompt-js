@@ -3,7 +3,7 @@
  * heading, for prompts written as `<rules>…</rules>` rather than `# Rules`. The two mix freely in
  * one prompt: Markdown instructions around a `<document>` that holds data, say.
  *
- *   section({ tag: "rules", body: "Be brief." }).render({})   → "<rules>\nBe brief.\n</rules>"
+ *   section.tag("rules").body("Be brief.").render({})   → "<rules>\nBe brief.\n</rules>"
  */
 
 /**
@@ -12,11 +12,9 @@
  */
 const TAG = /^[A-Za-z_][\w.-]*$/u;
 
-/** The tag, or null for a section without one; a name XML would not take throws. */
-export function readTag(tag: string | undefined): string | null {
-	if (tag === undefined) return null;
+/** Throws for a tag's name XML would not take: "rules" is fine; "a b" throws. */
+export function checkTag(tag: string): void {
 	if (!TAG.test(tag)) throw new Error(`Prompt tag ${tag} is invalid`);
-	return tag;
 }
 
 /** A tag's opening, as a reference to its section reads: "rules" → "<rules>". */

@@ -1,7 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { checkPlaceholders, fillPlaceholders, listPlaceholders } from "@/placeholder";
+import {
+	checkPlaceholders,
+	fillPlaceholders,
+	listPlaceholders,
+	type PlaceholdersOf,
+} from "@/placeholder";
 import { render } from "@/render";
+
+describe("PlaceholdersOf", () => {
+	it("reads the names a literal text holds, as the regex does", () => {
+		expectTypeOf<PlaceholdersOf<"Hi {name}, {count} new">>().toEqualTypeOf<"name" | "count">();
+		expectTypeOf<PlaceholdersOf<"{1} {} { a } {{name}} {repo_name}">>().toEqualTypeOf<
+			"name" | "repo_name"
+		>();
+		expectTypeOf<PlaceholdersOf<'{"json": true} {_x1}'>>().toEqualTypeOf<"_x1">();
+		expectTypeOf<PlaceholdersOf<"Plain {">>().toEqualTypeOf<never>();
+	});
+
+	it("reads any name in a text known only at runtime", () => {
+		expectTypeOf<PlaceholdersOf<string>>().toEqualTypeOf<string>();
+	});
+
+	it("scans a long text without running out of depth", () => {
+		type Long =
+			`${"{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} "}${"{k} {l} {m} {n} {o} {p} {q} {r} "}`;
+		type Longer = `${Long}${Long}${Long}${Long}${Long}${Long}${Long}${Long}{last}`;
+
+		expectTypeOf<"last">().toExtend<PlaceholdersOf<Longer>>();
+	});
+});
 
 describe("listPlaceholders", () => {
 	it("lists names in order, repetitions included", () => {

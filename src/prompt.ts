@@ -1,66 +1,107 @@
 /**
  * Prompts: sections composed in order, a blank line between them, requiring the values of every
- * section. Composing checks what no one section can: two sections sharing a placeholder with
- * different renderers, two sharing an id, and a reference to an id none of them has.
+ * section. A prompt is declared as a chain, each `add` giving a new prompt; one prompt can be added
+ * to another, so a group of sections is reused as one. Each `add` checks what no one section can:
+ * one placeholder under two renderers, and two sections of one id. Rendering checks each @id
+ * reference, once every section is in.
  *
- *   const instructions = prompt(identity, rules, section.when(({ live }) => live, delegation));
- *   instructions.render({ count: 3, live: false })   → identity's text, a blank line, rules'
+ *   prompt()
+ *     .add(identity)                     → { name: string }
+ *     .add(rules)                        → { name: string } & { count: number }
+ *     .render({ name: "Ada", count: 3 }) → identity's text, a blank line, rules'
  */
-
-import type { Headings } from "@/reference";
+import type { ReferenceById } from "@/reference";
 import type { Renderer } from "@/render";
-import { LEFT_OUT, type PromptTemplate } from "@/section";
+import type { Section } from "@/section";
 
-/** A union's members as one intersection: { a: string } | { b: number } → { a: string } & { b: number }. */
-export type UnionToIntersection<U> = (U extends unknown ? (value: U) => void : never) extends (
-	value: infer I,
-) => void
-	? I
-	: never;
+/** A placeholder's name and its renderer, as a section declares them. */
+type RendererEntry = [string, Renderer<unknown>];
 
-/** The values a list of sections renders: every section's, together. */
-type ComposedInputs<S extends readonly PromptTemplate<object>[]> = UnionToIntersection<
-	S[number] extends infer T ? (T extends PromptTemplate<infer I> ? I : never) : never
-> &
-	object;
+/** What a prompt reads of a section to check its ids and references. */
+type Referable = Pick<Section<object>, "id" | "reference" | "listReferences">;
 
-/** A composed prompt, requiring the values of every section. */
-export type Prompt<I extends object> = {
-	/** The sections' texts in order, a blank line between; a prompt that needs no values takes none. */
-	render(...args: keyof I extends never ? [] : [values: I]): string;
-	/** Its sections' headings by id, which their text refers to as @id. */
-	readonly headings: Headings;
+/** One part of a prompt, in order: a section, so far. */
+type Part = {
+	/** Its sections, for the prompt's ids and references. */
+	readonly sections: readonly Referable[];
+	/** Its renderers by placeholder, for the prompt's conflict check. */
+	readonly renderers: readonly RendererEntry[];
+	/** Its text for the values, each @id read as `referenceById` says; "" for none. */
+	render(values: object, referenceById: ReferenceById): string;
 };
+
+/** The arguments `render` takes: the values, or none for a prompt that needs none. */
+type RenderArguments<Values extends object> = keyof Values extends never ? [] : [values: Values];
+
+/** What separates two parts' texts: a blank line. */
+const PART_GAP = "\n\n";
 
 /** The values a prompt that needs none renders with. */
 const NO_VALUES = {};
 
 /**
- * Composes sections in order, separated by one blank line, leaving out what `section.when` left
- * out. Each section's @id references are read as headings once, here, so a wrong id throws when the
- * prompt is composed, not when it renders.
- *
- *   prompt(section({ body: "{shared}", variables: { shared } }),
- *          section({ title: "Second", body: "{other}", variables: { other } }))
- *     .render({ shared: "A", other: "B" })   → "A\n\n# Second\n\nB"
- *   prompt().render()                        → ""
+ * A chain of sections, requiring every section's values. Each method gives a new prompt; prompts
+ * come from `prompt`, never `new`.
  */
-export function prompt<const S extends readonly PromptTemplate<object>[]>(
-	...sections: S
-): Prompt<ComposedInputs<S>> {
-	checkComposition(sections);
-	const headingById = collectHeadings(sections);
-	const resolved = sections.map((section) => section.within(headingById));
-	return {
-		render: (...args) => {
-			const values = readValues(args);
-			return resolved
-				.map((section) => section.render(values))
-				.filter((text) => text !== LEFT_OUT)
-				.join("\n\n");
-		},
-		headings: headingById,
+export class Prompt<Values extends object> {
+	private constructor(private readonly parts: readonly Part[]) {}
+
+	/** A prompt of these parts, checked: no placeholder under two renderers, no id twice. */
+	static from<Values extends object>(parts: readonly Part[]): Prompt<Values> {
+		checkRenderers(parts);
+		checkIds(parts);
+		return new Prompt(parts);
+	}
+
+	/**
+	 * This prompt with a section, or every section of another prompt, after its own; its values are
+	 * required too:
+	 *   prompt().add(identity).add(rules)   → Prompt<{ name: string } & { count: number }>
+	 *   prompt().add(identity).add(liveRules)   → liveRules' sections, in order, after identity
+	 */
+	add<Added extends object>(addition: Section<Added> | Prompt<Added>): Prompt<Values & Added> {
+		if (addition instanceof Prompt) return Prompt.from([...this.parts, ...addition.parts]);
+		return Prompt.from([...this.parts, wrapSection(addition)]);
+	}
+
+	/**
+	 * The sections' texts in order, a blank line between, each @id read as its section's heading or
+	 * tag; a prompt that needs no values takes none. A reference to no section throws:
+	 *   prompt().add(flow).add(coding).render()   → "# Flow\n\nAs # Coding says.\n\n# Coding\n\n…"
+	 * An arrow, so it can be handed on, as a section's can.
+	 */
+	readonly render = (...args: RenderArguments<Values>): string => {
+		const referenceById = collectReferences(this.parts);
+		return renderParts({ parts: this.parts, values: readValues(args), referenceById });
 	};
+}
+
+/** A section as a part of a prompt: itself, its renderers, and its text within the prompt. */
+function wrapSection<Values extends object>(section: Section<Values>): Part {
+	return {
+		sections: [section],
+		renderers: [...section.rendererByName],
+		render: (values, referenceById) => section.renderInPrompt(values, referenceById),
+	};
+}
+
+/** The parts' texts in order, a blank line between, leaving out the parts that render none. */
+function renderParts({
+	parts,
+	values,
+	referenceById,
+}: {
+	/** The parts, in order. */
+	parts: readonly Part[];
+	/** The values the prompt renders. */
+	values: object;
+	/** How each reference reads, by id. */
+	referenceById: ReferenceById;
+}): string {
+	return parts
+		.map((part) => part.render(values, referenceById))
+		.filter((text) => text !== "")
+		.join(PART_GAP);
 }
 
 /** The values given, or none for a prompt that needs none: render() → {}. */
@@ -74,43 +115,55 @@ function readValues(args: readonly object[]): object {
  * Throws when two sections declare one placeholder with different renderers: a placeholder shared
  * by several sections must use the same renderer instance in each, so its value renders one way.
  *
- *   { name: shared }, { name: shared }               → fine
+ *   { name: shared }, { name: shared }                  → fine
  *   { name: render.string() }, { name: render.string() } → throws: two instances
  */
-function checkComposition(sections: readonly PromptTemplate<object>[]): void {
-	const declared = sections.flatMap((section) => [...section.variables]);
+function checkRenderers(parts: readonly Part[]): void {
+	const declared = parts.flatMap((part) => part.renderers);
 	const conflict = declared.find(([name, renderer]) =>
-		declared.some((entry) => isConflict(entry, { name, renderer })),
+		declared.some(([other, existing]) => other === name && existing !== renderer),
 	);
 	if (conflict === undefined) return;
 	const [name] = conflict;
 	throw new Error(`Prompt renderer ${name} conflicts across sections`);
 }
 
-/** Whether a declared placeholder is the same name under another renderer. */
-function isConflict(
-	[name, renderer]: [string, Renderer<unknown>],
-	other: { name: string; renderer: Renderer<unknown> },
-): boolean {
-	return name === other.name && renderer !== other.renderer;
+/** Throws when two sections share an id: "job" twice → throws. */
+function checkIds(parts: readonly Part[]): void {
+	const ids = parts.flatMap((part) => part.sections).flatMap((section) => listId(section));
+	const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+	if (repeated !== undefined) throw new Error(`Two prompt sections have the id ${repeated}`);
+}
+
+/** A section's id, as a list of one, or none: for flatMap. */
+function listId(section: Referable): string[] {
+	if (section.id === null) return [];
+	return [section.id];
 }
 
 /**
- * The headings of the sections with an id, by id; two sections of one id throw.
- *
- *   { id: "job", heading: "# Job" }, { id: null, … } → { job: "# Job" }
- *   { id: "job", … }, { id: "job", … }               → throws
+ * How a reference to each section with an id reads, by id; a reference to an id no section has
+ * throws, naming it:
+ *   "# Coding" with id coding, "<rules>" with id rules → { coding: "# Coding", rules: "<rules>" }
  */
-function collectHeadings(sections: readonly PromptTemplate<object>[]): Headings {
-	const entries = sections.flatMap((section) => listHeading(section));
-	const ids = entries.map(([id]) => id);
-	const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
-	if (repeated !== undefined) throw new Error(`Two prompt sections have the id ${repeated}`);
-	return new Map(entries);
+function collectReferences(parts: readonly Part[]): ReferenceById {
+	const sections = parts.flatMap((part) => part.sections);
+	const referenceById = new Map(sections.flatMap((section) => listReference(section)));
+	const unknown = sections
+		.flatMap((section) => section.listReferences())
+		.find((id) => !referenceById.has(id));
+	if (unknown !== undefined)
+		throw new Error(`Prompt refers to @${unknown}, the id of none of its sections`);
+	return referenceById;
 }
 
-/** A section's id and heading, as one entry, or none for a section without an id. */
-function listHeading(section: PromptTemplate<object>): [string, string][] {
-	if (section.id === null || section.heading === null) return [];
-	return [[section.id, section.heading]];
+/** A section's id and how a reference to it reads, as a list of one, or none: for flatMap. */
+function listReference(section: Referable): [string, string][] {
+	if (section.id === null || section.reference === null) return [];
+	return [[section.id, section.reference]];
+}
+
+/** Starts a prompt with no sections, for `add` to fill: prompt().add(identity).add(rules). */
+export function prompt(): Prompt<Record<never, never>> {
+	return Prompt.from([]);
 }
