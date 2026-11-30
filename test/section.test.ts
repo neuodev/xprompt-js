@@ -49,7 +49,7 @@ describe("section", () => {
 		);
 	});
 
-	it("renders a list of values as sub-sections, a section being a renderer", () => {
+	it("renders a list of values as sub-sections, a section rendering each", () => {
 		const repository = section({
 			level: 2,
 			title: "Repository {name}",
@@ -59,7 +59,13 @@ describe("section", () => {
 		const repositories = section({
 			title: "Repositories",
 			body: "{repositories}",
-			variables: { repositories: render.array(repository, "(none)", "\n\n") },
+			variables: {
+				repositories: render
+					.list<{ name: string; stars: number }>()
+					.map(repository.render)
+					.join("\n\n")
+					.unwrapOr("(none)"),
+			},
 		});
 
 		expect(
@@ -73,9 +79,6 @@ describe("section", () => {
 			"# Repositories\n\n## Repository ledger\n\nStars: 12\n\n## Repository dotfiles\n\nStars: 0",
 		);
 		expect(repositories.render({ repositories: [] })).toBe("# Repositories\n\n(none)");
-		expect(repository.value({ name: "ledger", stars: 12 })).toBe(
-			"## Repository ledger\n\nStars: 12",
-		);
 	});
 
 	it("fills a repeated placeholder each time", () => {
@@ -156,7 +159,9 @@ describe("a tagged section", () => {
 		const repositories = section({
 			tag: "repositories",
 			body: "{repositories}",
-			variables: { repositories: render.array(repository) },
+			variables: {
+				repositories: render.list<{ name: string }>().map(repository.render).join(),
+			},
 		});
 
 		expect(repositories.render({ repositories: [{ name: "ledger" }, { name: "dotfiles" }] })).toBe(

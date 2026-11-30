@@ -89,8 +89,8 @@ function checkComposition(sections: readonly PromptTemplate<object>[]): void {
 
 /** Whether a declared placeholder is the same name under another renderer. */
 function isConflict(
-	[name, renderer]: [string, Renderer<unknown, unknown>],
-	other: { name: string; renderer: Renderer<unknown, unknown> },
+	[name, renderer]: [string, Renderer<unknown>],
+	other: { name: string; renderer: Renderer<unknown> },
 ): boolean {
 	return name === other.name && renderer !== other.renderer;
 }

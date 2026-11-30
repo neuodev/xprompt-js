@@ -8,62 +8,9 @@ describe("render.string", () => {
 	});
 
 	it("refuses anything else", () => {
-		expect(() => Reflect.apply(render.string().render, undefined, [42])).toThrow(
+		expect(() => Reflect.apply(render.string().render, render.string(), [42])).toThrow(
 			"Prompt string renderer requires a string",
 		);
-	});
-});
-
-describe("render.array", () => {
-	it("renders a list as it is, one item per line", () => {
-		const numbers = render.array<number>();
-
-		expect(numbers.render([1, 2])).toBe("1\n2");
-		expect(numbers.render([])).toBe("(none)");
-		expect(numbers.value([1, 2])).toEqual([1, 2]);
-	});
-
-	it("projects each item with a function, given its index", () => {
-		const bullets = render.array((value: string) => `- ${value}`, "(nothing)");
-		const numbered = render.array((value: string, index) => `${index + 1}. ${value}`);
-
-		expect(bullets.render([])).toBe("(nothing)");
-		expect(bullets.render(["one", "two"])).toBe("- one\n- two");
-		expect(numbered.render(["first", "second"])).toBe("1. first\n2. second");
-	});
-
-	it("renders each item with a renderer, and passes on its projections", () => {
-		const upper = render.custom((value: string) => ({ upper: value.toUpperCase() }));
-		const strings = render.array(render.string());
-
-		expect(strings.render(["one", "two"])).toBe("one\ntwo");
-		expect(strings.render([])).toBe("(none)");
-		expect(render.array(upper).value(["a"])).toEqual([{ upper: "A" }]);
-	});
-
-	it("joins with a separator of its own, after the empty text", () => {
-		expect(render.array(String, "empty", ", ").render([1, 2])).toBe("1, 2");
-		expect(render.array<number>(undefined, "empty", ", ").render([1, 2])).toBe("1, 2");
-	});
-
-	it("refuses a value that is not a list", () => {
-		expect(() =>
-			Reflect.apply(render.array((value: string) => value).render, undefined, ["no"]),
-		).toThrow("Prompt array renderer requires an array");
-		expect(() => Reflect.apply(render.array().render, undefined, ["no"])).toThrow(
-			"Prompt array renderer requires an array",
-		);
-	});
-});
-
-describe("render.optionalString", () => {
-	it("renders a present string, and the fallback for a missing or empty one", () => {
-		const summary = render.optionalString("not started");
-
-		expect(summary.render("in progress")).toBe("in progress");
-		expect(summary.render(undefined)).toBe("not started");
-		expect(summary.render(null)).toBe("not started");
-		expect(summary.render("")).toBe("not started");
 	});
 });
 
@@ -81,101 +28,150 @@ describe("render.number", () => {
 	});
 });
 
-describe("render.boolean", () => {
-	it("renders one of its two texts", () => {
-		const finality = render.boolean("final", "not final");
+describe("render.of", () => {
+	it("passes any value down its chain", () => {
+		const done = render.of<boolean>().map((final) => (final ? "final" : "draft"));
 
-		expect(finality.render(true)).toBe("final");
-		expect(finality.render(false)).toBe("not final");
-	});
-
-	it("refuses anything but a boolean", () => {
-		expect(() => Reflect.apply(render.boolean("yes", "no").render, undefined, ["yes"])).toThrow(
-			"Prompt boolean renderer requires a boolean",
-		);
+		expect(done.render(true)).toBe("final");
+		expect(done.render(false)).toBe("draft");
+		expect(render.of<string>().render("as is")).toBe("as is");
 	});
 });
 
-describe("render.last", () => {
-	it("keeps at most the final items", () => {
-		expect(render.last<number>(2).value([1, 2, 3])).toEqual([2, 3]);
-		expect(render.last<number>(2).value([1])).toEqual([1]);
-		expect(render.last<number>(0).value([1, 2])).toEqual([]);
+describe("Renderer.map", () => {
+	it("turns the output into something else, step after step", () => {
+		const name = render
+			.of<{ name: string }>()
+			.map((user) => user.name)
+			.map((text) => text.toUpperCase());
+
+		expect(name.render({ name: "ada" })).toBe("ADA");
 	});
 
-	it("refuses a limit that is not a whole number of items, when declared", () => {
-		expect(() => render.last(-1)).toThrow("Prompt last renderer requires a whole limit, not -1");
-		expect(() => render.last(1.5)).toThrow(/not 1.5/);
-	});
-
-	it("refuses a value that is not a list", () => {
-		expect(() => Reflect.apply(render.last(1).value, undefined, ["no"])).toThrow(
-			"Prompt last renderer requires an array",
-		);
+	it("maps what an earlier step rendered", () => {
+		expect(
+			render
+				.number()
+				.map((text) => `${text}%`)
+				.render(12),
+		).toBe("12%");
 	});
 });
 
-describe("render.json", () => {
-	it("serializes indented by two spaces", () => {
-		expect(render.json().render({ label: "visit" })).toBe('{\n  "label": "visit"\n}');
-		expect(render.json<string>().value("quoted")).toBe('"quoted"');
+describe("Renderer.toJson", () => {
+	it("serializes the output, indented by two spaces", () => {
+		const user = render
+			.of<{ name: string }>()
+			.map((input) => ({ label: input.name }))
+			.toJson();
+
+		expect(user.render({ name: "visit" })).toBe('{\n  "label": "visit"\n}');
+		expect(render.of<string>().toJson().render("quoted")).toBe('"quoted"');
 	});
 
 	it("refuses a value JSON cannot hold", () => {
-		expect(() => render.json().render(undefined)).toThrow(
+		expect(() => render.of<undefined>().toJson().render(undefined)).toThrow(
 			"Prompt JSON renderer cannot serialize this value",
 		);
 	});
 });
 
-describe("render.custom", () => {
-	it("renders a projection that gives a string", () => {
-		expect(render.custom((value: { name: string }) => value.name).render({ name: "Ada" })).toBe(
-			"Ada",
-		);
+describe("Renderer.unwrapOr", () => {
+	it("renders the fallback for nothing, and anything else down the chain", () => {
+		const summary = render.string().unwrapOr("not started");
+
+		expect(summary.render("in progress")).toBe("in progress");
+		expect(summary.render(" ")).toBe(" ");
+		expect(summary.render(undefined)).toBe("not started");
+		expect(summary.render(null)).toBe("not started");
+		expect(summary.render("")).toBe("not started");
 	});
 
-	it("refuses to render a projection that gives anything else", () => {
-		expect(() => render.custom(() => ({ value: 1 })).render(undefined)).toThrow(
-			"Prompt renderer requires a final string renderer",
+	it("renders the fallback for an empty list, never a list of empty strings", () => {
+		const tags = render.list<string>().join(", ").unwrapOr("(none)");
+
+		expect(tags.render([])).toBe("(none)");
+		expect(tags.render(null)).toBe("(none)");
+		expect(tags.render([""])).toBe("");
+		expect(tags.render(["a", "b"])).toBe("a, b");
+	});
+});
+
+describe("render.list", () => {
+	it("joins its items, one per line unless given another separator", () => {
+		expect(render.list<string>().join().render(["a", "b"])).toBe("a\nb");
+		expect(render.list<string>().join(", ").render(["a", "b"])).toBe("a, b");
+		expect(render.list<string>().join().render([])).toBe("");
+	});
+
+	it("refuses a value that is not a list", () => {
+		const tags = render.list<string>().join();
+
+		expect(() => Reflect.apply(tags.render, tags, ["no"])).toThrow(
+			"Prompt list renderer requires an array",
 		);
 	});
 });
 
-describe("render.pipe", () => {
-	it("renders the first renderer's projection with the second", () => {
-		const values = render.pipe(render.last<number>(2), render.array(String, "none", ", "));
+describe("ListRenderer.map", () => {
+	it("turns each item into something else, given its index", () => {
+		const bullets = render
+			.list<string>()
+			.map((tag) => `- ${tag}`)
+			.join();
+		const numbered = render
+			.list<string>()
+			.map((tag, index) => `${index + 1}. ${tag}`)
+			.join();
 
-		expect(values.render([1, 2, 3])).toBe("2, 3");
+		expect(bullets.render(["one", "two"])).toBe("- one\n- two");
+		expect(numbered.render(["first", "second"])).toBe("1. first\n2. second");
 	});
 
-	it("serializes a typed custom projection", () => {
-		const value = render.pipe(
-			render.custom((input: { name: string }) => ({ label: input.name })),
-			render.json(),
-		);
+	it("turns numbers into strings before joining them", () => {
+		expect(render.list<number>().map(String).join(", ").render([1, 2])).toBe("1, 2");
+	});
+});
 
-		expect(value.render({ name: "visit" })).toBe('{\n  "label": "visit"\n}');
-		expect(value.value({ name: "visit" })).toBe('{\n  "label": "visit"\n}');
+describe("ListRenderer.takeLast", () => {
+	const lastTwo = render.list<number>().takeLast(2).map(String).join(", ");
+
+	it("keeps at most the final items", () => {
+		expect(lastTwo.render([1, 2, 3])).toBe("2, 3");
+		expect(lastTwo.render([1])).toBe("1");
+		expect(render.list<number>().takeLast(0).toJson().render([1, 2])).toBe("[]");
 	});
 
-	it("keeps the first renderer's text for an empty list", () => {
-		const values = render.pipe(
-			render.array((value: number) => ({ value }), "none"),
-			render.json(),
+	it("refuses a count that is not a whole number of items, when declared", () => {
+		expect(() => render.list().takeLast(-1)).toThrow(
+			"Prompt takeLast requires a whole count, not -1",
 		);
+		expect(() => render.list().takeLast(1.5)).toThrow(/not 1.5/);
+	});
+});
 
-		expect(values.empty).toBe("none");
-		expect(values.render([])).toBe("none");
+describe("a chain's types", () => {
+	it("render only a chain that ends in a string", () => {
+		const user = render.of<{ id: number }>().map((input) => ({ id: input.id }));
+		const ids = render.list<number>();
+
+		// @ts-expect-error: the output is an object, not text
+		expect(user.render({ id: 7 })).toEqual({ id: 7 });
+		// @ts-expect-error: numbers are joined only once mapped to strings
+		expect(ids.join().render([1, 2])).toBe("1\n2");
+		// @ts-expect-error: a fallback only for a chain that ends in a string
+		expect(user.unwrapOr("none").render(null)).toBe("none");
+	});
+});
+
+describe("ListRenderer.toJson", () => {
+	it("serializes the list, indented by two spaces", () => {
+		const values = render
+			.list<number>()
+			.map((value) => ({ value }))
+			.toJson();
+
 		expect(values.render([1])).toBe('[\n  {\n    "value": 1\n  }\n]');
-	});
-
-	it("renders an empty list with the second renderer when the first has no text for it", () => {
-		const values = render.pipe(
-			render.custom((_value: string): string[] => []),
-			render.json(),
-		);
-
-		expect(values.render("ignored")).toBe("[]");
+		expect(values.render([])).toBe("[]");
 	});
 });

@@ -19,14 +19,14 @@ import type { Renderer } from "@/render";
 import { openTag, readTag, wrapInTag } from "@/tag";
 
 /** A renderer per placeholder, as a section declares them: { count: render.number() }. */
-export type Variables = Record<string, Renderer<unknown, unknown>>;
+export type Variables = Record<string, Renderer<unknown>>;
 
 /**
  * The values a section's renderers take, by placeholder: { count: render.number() } →
  * { count: number }; none for a section that declares no variables.
  */
 export type Inputs<V extends Variables | undefined> = V extends Variables
-	? { [K in keyof V]: V[K] extends Renderer<infer T, unknown> ? T : never }
+	? { [K in keyof V]: V[K] extends Renderer<infer T> ? T : never }
 	: Record<never, never>;
 
 /** One compiled section, or what stands for one (a variant, a section left in or out). */
@@ -43,7 +43,7 @@ export type PromptTemplate<I extends object> = {
 	 */
 	readonly heading: string | null;
 	/** Its renderers by placeholder, which `prompt` checks across its sections. */
-	readonly variables: ReadonlyMap<string, Renderer<unknown, unknown>>;
+	readonly variables: ReadonlyMap<string, Renderer<unknown>>;
 	/** The section's text, its heading and body filled from the values. */
 	render(values: I): string;
 	/**
@@ -54,10 +54,10 @@ export type PromptTemplate<I extends object> = {
 };
 
 /**
- * A section is also a renderer of its values, so a list of them renders as sub-sections:
- * render.array(repository, "(none)", "\n\n") renders one `## Repository {n}` per item.
+ * A declared section. Its `render` needs no `this`, so a list of values renders as sub-sections:
+ * render.list<Repo>().map(repository.render).join("\n\n") renders one `## Repository {n}` per item.
  */
-export type Section<I extends object> = PromptTemplate<I> & Renderer<I>;
+export type Section<I extends object> = PromptTemplate<I>;
 
 /** What `section` is given: a title, a tag or neither, never both. */
 type SectionDefinition<V extends Variables | undefined> = {
@@ -143,7 +143,6 @@ export function section<const V extends Variables | undefined = undefined>(
 		heading,
 		variables,
 		render: fill,
-		value: fill,
 		within: (headings) => {
 			const resolved = resolveReferences(body, headings);
 			if (resolved === body) return declared;
@@ -250,7 +249,7 @@ function writeTitled({
 }
 
 /** The renderers by placeholder; a section that declares none has an empty map. */
-function mapVariables(variables: Variables | undefined): Map<string, Renderer<unknown, unknown>> {
+function mapVariables(variables: Variables | undefined): Map<string, Renderer<unknown>> {
 	if (variables === undefined) return new Map();
 	return new Map(Object.entries(variables));
 }

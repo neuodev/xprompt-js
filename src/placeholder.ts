@@ -9,7 +9,7 @@ import type { Renderer } from "@/render";
 const PLACEHOLDER = /\{([A-Za-z_]\w*)\}/gu;
 
 /** A renderer per name, as a section holds them. */
-export type RendererByName = ReadonlyMap<string, Renderer<unknown, unknown>>;
+export type RendererByName = ReadonlyMap<string, Renderer<unknown>>;
 
 /**
  * Every placeholder's name, in the order the text gives them, repetitions included:
@@ -27,12 +27,12 @@ export function listPlaceholders(text: string): string[] {
  *   "Hi {name}", {}              → throws: {name} has no renderer
  *   "Hi",        { name }        → throws: name has no placeholder
  */
-export function checkPlaceholders(text: string, renderers: ReadonlyMap<string, unknown>): void {
+export function checkPlaceholders(text: string, rendererByName: RendererByName): void {
 	const placeholders = new Set(listPlaceholders(text));
-	const unrendered = [...placeholders].find((name) => !renderers.has(name));
+	const unrendered = [...placeholders].find((name) => !rendererByName.has(name));
 	if (unrendered !== undefined)
 		throw new Error(`Prompt placeholder {${unrendered}} has no renderer`);
-	const unplaced = [...renderers.keys()].find((name) => !placeholders.has(name));
+	const unplaced = [...rendererByName.keys()].find((name) => !placeholders.has(name));
 	if (unplaced !== undefined) throw new Error(`Prompt renderer ${unplaced} has no placeholder`);
 }
 

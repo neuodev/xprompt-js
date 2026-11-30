@@ -15,6 +15,6 @@
 export { dedent } from "@/dedent";
 export { type Prompt, prompt, type UnionToIntersection } from "@/prompt";
 export { type Headings, SECTION_ID } from "@/reference";
-export { type Renderer, render } from "@/render";
+export { type ListRenderer, type Renderer, render } from "@/render";
 export { type Inputs, type PromptTemplate, type Section, section, type Variables } from "@/section";
 export { variant } from "@/variant";

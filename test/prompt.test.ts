@@ -61,7 +61,7 @@ describe("prompt", () => {
 		const first = section({ body: "{value}", variables: { value: render.string() } });
 		const second = section({
 			body: "{value}",
-			variables: { value: render.custom((value: string) => value.toUpperCase()) },
+			variables: { value: render.string().map((value) => value.toUpperCase()) },
 		});
 
 		expect(() => prompt(first, second)).toThrow("Prompt renderer value conflicts across sections");

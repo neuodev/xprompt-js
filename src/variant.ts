@@ -50,7 +50,7 @@ type Selection = {
 	/** The value's field that names its case. */
 	discriminator: string;
 	/** The renderer the variant declares for its variable, which `prompt` checks across sections. */
-	selector: Renderer<unknown, unknown>;
+	selector: Renderer<unknown>;
 };
 
 /**
@@ -66,7 +66,7 @@ export function variant<
 	const C extends Record<string, PromptTemplate<object>>,
 >(definition: VariantDefinition<N, D, C>): PromptTemplate<VariantInput<N, D, C>> {
 	// Declares the variable for the prompt's checks only; the selected case renders the value.
-	const selector: Renderer<unknown, unknown> = render.string();
+	const selector: Renderer<unknown> = render.of<unknown>().toJson();
 	return selectCase(
 		{ variable: definition.variable, discriminator: definition.discriminator, selector },
 		definition.cases,

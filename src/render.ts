@@ -1,236 +1,180 @@
 /**
- * Renderers: how a typed value becomes prompt text. Every placeholder declares one, so formatting
- * lives next to the placeholder, and nothing is escaped, serialized, trimmed or normalized
- * implicitly. `render` holds the built-in ones; a custom renderer has the same shape.
+ * Renderers: how a typed value becomes prompt text, as a chain of steps from the value to its text.
+ * Every placeholder declares one, so formatting lives next to the placeholder, and nothing is
+ * escaped, serialized, trimmed or normalized implicitly. Each method gives a new renderer, one step
+ * longer; renderers come from `render`, never `new`.
  *
- *   render.string()                         "Ada"           → "Ada"
- *   render.array((tag) => `- ${tag}`)       ["a", "b"]      → "- a\n- b"
- *   render.pipe(render.last(2), render.json())  [1, 2, 3]   → "[\n  2,\n  3\n]"
+ *   render.string()                                       "Ada"      → "Ada"
+ *   render.number()                                       3          → "3"
+ *   render.list<string>().map((tag) => `- ${tag}`).join() ["a", "b"] → "- a\n- b"
+ *   render.list<string>().join(", ").unwrapOr("none")     []         → "none"
+ *   render.of<User>().map((user) => ({ id: user.id })).toJson()  ada → '{\n  "id": 7\n}'
  */
 
-/**
- * How a value of type `Input` becomes prompt text. `render` gives the text; `value` gives the
- * projection a following renderer in a `pipe` receives; `empty`, for a list, the text an empty one
- * renders as.
- */
-export type Renderer<Input, Output = string> = {
-	/** The value as prompt text. */
-	render(value: Input): string;
-	/** The value as the next renderer of a `pipe` receives it. */
-	value(value: Input): Output;
-	/** The text an empty list renders as, kept through a `pipe`: "(none)". */
-	readonly empty?: string;
-};
-
-/** A projection of each item of a list: a renderer, or a function given the item and its index. */
-type ItemRenderer<T, Output> = Renderer<T, Output> | ((value: T, index: number) => Output);
-
-/** What an empty list renders as unless the renderer says otherwise. */
-const EMPTY_LIST = "(none)";
-
-/** What joins a list's items unless the renderer says otherwise: one per line. */
+/** What joins a list's items unless `join` is given another: one per line. */
 const LINE_BREAK = "\n";
 
 /** The spaces JSON is indented by: { "a": 1 } → "{\n  \"a\": 1\n}". */
 const JSON_INDENT = 2;
 
 /**
- * Wraps an application-specific projection. Its `value` is the projection itself, for a following
- * renderer to take; rendered alone, the projection must give a string.
- *
- *   render.custom((user: User) => user.name).render(ada)        → "Ada"
- *   render.custom((user: User) => ({ id: user.id })).render(ada) → throws: not a string
+ * A renderer's steps, as one method: a method's parameter is compared both ways, so a
+ * `Renderer<number>` is also a `Renderer<unknown>`, as a section holds its renderers by name.
  */
-function custom<Input, Output>(projection: (value: Input) => Output): Renderer<Input, Output> {
-	return {
-		render: (value) => {
-			const rendered = projection(value);
-			if (typeof rendered !== "string")
-				throw new Error("Prompt renderer requires a final string renderer");
-			return rendered;
-		},
-		value: projection,
-	};
+type Steps<Input, Output> = { project(value: Input): Output };
+
+/**
+ * A chain of steps from a value of type `Input` to an `Output`. One whose output is a string renders
+ * a placeholder: `Renderer<number>` renders a number.
+ */
+export class Renderer<Input, Output = string> {
+	private constructor(private readonly steps: Steps<Input, Output>) {}
+
+	/** A renderer whose one step is `project`. */
+	static from<Input, Output>(project: (value: Input) => Output): Renderer<Input, Output> {
+		return new Renderer({ project });
+	}
+
+	/**
+	 * The value's text, once the chain ends in a string:
+	 *   render.number().render(3)                                 → "3"
+	 *   render.of<User>().map((user) => user.name).render(ada)    → "Ada"
+	 */
+	render(this: Renderer<Input, string>, value: Input): string {
+		return this.steps.project(value);
+	}
+
+	/**
+	 * The output turned into something else by `fn`, as Rust's `map` turns a value:
+	 *   render.of<User>().map((user) => user.name)                    → renders "Ada"
+	 *   render.of<boolean>().map((done) => (done ? "final" : "draft")) → renders "final" for true
+	 */
+	map<Next>(fn: (value: Output) => Next): Renderer<Input, Next> {
+		return Renderer.from((value) => fn(this.steps.project(value)));
+	}
+
+	/** The output as JSON, indented by two spaces: { label: "visit" } → '{\n  "label": "visit"\n}'. */
+	toJson(): Renderer<Input, string> {
+		return Renderer.from((value) => serializeJson(this.steps.project(value)));
+	}
+
+	/**
+	 * `fallback` for a value that is nothing (null, undefined, "" or []), as Rust's `unwrapOr` gives
+	 * its fallback for None; any other value goes down the chain:
+	 *   render.string().unwrapOr("not started")         null, undefined or "" → "not started"
+	 *   render.list<string>().join().unwrapOr("(none)")  []                    → "(none)"
+	 */
+	unwrapOr(
+		this: Renderer<Input, string>,
+		fallback: string,
+	): Renderer<Input | null | undefined, string> {
+		return Renderer.from((value) => {
+			if (value === null || value === undefined) return fallback;
+			if (isEmpty(value)) return fallback;
+			return this.steps.project(value);
+		});
+	}
+}
+
+/**
+ * A chain of steps from a value of type `Input` to a list of `Item`s, which `join` or `toJson` ends
+ * in a string.
+ */
+export class ListRenderer<Input, Item> {
+	private constructor(private readonly steps: Steps<Input, readonly Item[]>) {}
+
+	/** A list renderer whose one step is `project`. */
+	static from<Input, Item>(project: (value: Input) => readonly Item[]): ListRenderer<Input, Item> {
+		return new ListRenderer({ project });
+	}
+
+	/**
+	 * Each item turned into something else by `fn`, given its index, as an array's `map` does:
+	 *   .map((tag) => `- ${tag}`)              ["a", "b"] → ["- a", "- b"]
+	 *   .map((tag, i) => `${i + 1}. ${tag}`)   ["a", "b"] → ["1. a", "2. b"]
+	 *   .map(repository.render)                each item rendered as a section
+	 */
+	map<Next>(fn: (item: Item, index: number) => Next): ListRenderer<Input, Next> {
+		return ListRenderer.from((value) =>
+			this.steps.project(value).map((item, index) => fn(item, index)),
+		);
+	}
+
+	/**
+	 * At most the final `count` items. The count is a whole number of items, checked when declared:
+	 *   .takeLast(2)   [1, 2, 3] → [2, 3];   [1] → [1];   .takeLast(0)  [1, 2] → []
+	 */
+	takeLast(count: number): ListRenderer<Input, Item> {
+		if (!Number.isInteger(count) || count < 0)
+			throw new Error(`Prompt takeLast requires a whole count, not ${count}`);
+		return ListRenderer.from((value) => takeLastItems(this.steps.project(value), count));
+	}
+
+	/**
+	 * The items as one string, `separator` between them, one per line unless given another. Items
+	 * are strings by then: `.map(String)` first for numbers.
+	 *   .join()       ["a", "b"] → "a\nb"
+	 *   .join(", ")   ["a", "b"] → "a, b";   [] → ""
+	 */
+	join(this: ListRenderer<Input, string>, separator = LINE_BREAK): Renderer<Input, string> {
+		return Renderer.from((value) => this.steps.project(value).join(separator));
+	}
+
+	/** The list as JSON, indented by two spaces: ["a"] → '[\n  "a"\n]'. */
+	toJson(): Renderer<Input, string> {
+		return Renderer.from((value) => serializeJson(this.steps.project(value)));
+	}
+}
+
+/**
+ * The final `count` items of a list: 3 items, count 2 → from index 3 − 2 = 1; 1 item, count 2 →
+ * from 0, not −1, which `slice` would read from the end.
+ */
+function takeLastItems<Item>(items: readonly Item[], count: number): readonly Item[] {
+	return items.slice(Math.max(items.length - count, 0));
+}
+
+/** JSON indented by two spaces; a value JSON cannot hold (undefined, a function) throws. */
+function serializeJson(value: unknown): string {
+	const serialized = JSON.stringify(value, null, JSON_INDENT);
+	if (serialized === undefined) throw new Error("Prompt JSON renderer cannot serialize this value");
+	return serialized;
+}
+
+/** Whether a value is an empty string or an empty list: "" and [] yes; " " and [""] no. */
+function isEmpty(value: unknown): boolean {
+	if (value === "") return true;
+	return Array.isArray(value) && value.length === 0;
+}
+
+/** Any value, as it is, for `map` and `toJson` to turn into text: render.of<User>(). */
+function of<T>(): Renderer<T, T> {
+	return Renderer.from((value: T) => value);
 }
 
 /** A string exactly as given, whitespace and markup included: " <b>\n " → " <b>\n ". */
 function string(): Renderer<string> {
-	return custom((value: string) => {
+	return Renderer.from((value: string) => {
 		if (typeof value !== "string") throw new Error("Prompt string renderer requires a string");
-		return value;
-	});
-}
-
-/** The list itself, or a throw for anything that is not one, which its type cannot rule out. */
-function readList<T>(values: readonly T[]): readonly T[] {
-	if (!Array.isArray(values)) throw new Error("Prompt array renderer requires an array");
-	return values;
-}
-
-/** A list rendered as its items are, joined: [1, 2] → "1\n2"; [] → "(none)". */
-function listItems<T>(empty: string, separator: string): Renderer<readonly T[], readonly T[]> {
-	return {
-		empty,
-		render: (values) => {
-			const items = readList(values);
-			if (items.length === 0) return empty;
-			return items.join(separator);
-		},
-		value: readList,
-	};
-}
-
-/**
- * A list with each item projected: a function's results are joined as they are; a renderer's items
- * are joined as it renders them, while its projections are what a `pipe` passes on.
- *
- *   (tag) => `- ${tag}`        ["a", "b"] → "- a\n- b"
- *   (tag, i) => `${i + 1}. ${tag}`  ["a", "b"] → "1. a\n2. b"
- */
-function mapItems<T, Output>(
-	item: ItemRenderer<T, Output>,
-	empty: string,
-	separator: string,
-): Renderer<readonly T[], readonly Output[]> {
-	/** One item's projection: what the function gives, or what the renderer passes on. */
-	const project = (value: T, index: number): Output => {
-		if (typeof item === "function") return item(value, index);
-		return item.value(value);
-	};
-	const projectAll = (values: readonly T[]): readonly Output[] =>
-		readList(values).map((value, index) => project(value, index));
-	return {
-		empty,
-		render: (values) => {
-			const projected = projectAll(values);
-			if (projected.length === 0) return empty;
-			if (typeof item === "function") return projected.join(separator);
-			return values.map((value) => item.render(value)).join(separator);
-		},
-		value: projectAll,
-	};
-}
-
-function array<T>(
-	item?: undefined,
-	empty?: string,
-	separator?: string,
-): Renderer<readonly T[], readonly T[]>;
-function array<T, Output>(
-	item: ItemRenderer<T, Output>,
-	empty?: string,
-	separator?: string,
-): Renderer<readonly T[], readonly Output[]>;
-/**
- * A list of typed values: each item projected (or as it is), joined by `separator`, one per line
- * unless it says otherwise, with an explicit text for the empty list, "(none)" unless it says
- * otherwise. A section is a renderer too, so a list of sections' values renders as sub-sections.
- *
- *   render.array<number>()                       [1, 2] → "1\n2";   [] → "(none)"
- *   render.array(String, "none", ", ")           [1, 2] → "1, 2";   [] → "none"
- *   render.array(repository, "(none)", "\n\n")   one "## Repository …" per item
- */
-function array<T, Output>(
-	item?: ItemRenderer<T, Output>,
-	empty = EMPTY_LIST,
-	separator = LINE_BREAK,
-): Renderer<readonly T[], readonly T[]> | Renderer<readonly T[], readonly Output[]> {
-	if (item === undefined) return listItems<T>(empty, separator);
-	return mapItems(item, empty, separator);
-}
-
-/**
- * A present, non-empty string, or an explicit fallback for a value that is missing (null, as
- * databases and parsed payloads give it, or undefined) or empty.
- *
- *   render.optionalString("not started")   "in progress" → "in progress"
- *                                         null, undefined or "" → "not started"
- */
-function optionalString(fallback: string): Renderer<string | null | undefined> {
-	return custom((value: string | null | undefined) => {
-		if (value === null || value === undefined || value.length === 0) return fallback;
 		return value;
 	});
 }
 
 /** A finite number, as JavaScript writes it: 3 → "3", 0.5 → "0.5"; NaN or Infinity throws. */
 function number(): Renderer<number> {
-	return custom((value: number) => {
+	return Renderer.from((value: number) => {
 		if (!Number.isFinite(value)) throw new Error("Prompt number renderer requires a finite number");
 		return String(value);
 	});
 }
 
-/** One of two explicit texts: render.boolean("final", "not final") — true → "final". */
-function boolean(whenTrue: string, whenFalse: string): Renderer<boolean> {
-	return custom((value: boolean) => {
-		if (typeof value !== "boolean") throw new Error("Prompt boolean renderer requires a boolean");
-		if (value) return whenTrue;
-		return whenFalse;
+/** A list of items, for `map`, `takeLast`, then `join` or `toJson`: render.list<Turn>(). */
+function list<T>(): ListRenderer<readonly T[], T> {
+	return ListRenderer.from((values: readonly T[]) => {
+		if (!Array.isArray(values)) throw new Error("Prompt list renderer requires an array");
+		return values;
 	});
 }
 
-/**
- * At most the final `limit` items of a list, to pipe into another renderer. The limit is a whole
- * number of items, checked when declared.
- *
- *   render.last(2)   [1, 2, 3] → [2, 3];   [1] → [1];   render.last(0)  [1, 2] → []
- */
-function last<T>(limit: number): Renderer<readonly T[], readonly T[]> {
-	if (!Number.isInteger(limit) || limit < 0)
-		throw new Error(`Prompt last renderer requires a whole limit, not ${limit}`);
-	return custom((values: readonly T[]) => {
-		if (!Array.isArray(values)) throw new Error("Prompt last renderer requires an array");
-		/** Where the final items start: 3 items, limit 2 → 1; 1 item, limit 2 → 0, not −1. */
-		const start = Math.max(values.length - limit, 0);
-		return values.slice(start);
-	});
-}
-
-/** JSON indented by two spaces: { label: "visit" } → '{\n  "label": "visit"\n}'. */
-function json<T>(): Renderer<T> {
-	const serialize = (value: T): string => {
-		const serialized = JSON.stringify(value, null, JSON_INDENT);
-		if (serialized === undefined)
-			throw new Error("Prompt JSON renderer cannot serialize this value");
-		return serialized;
-	};
-	return { render: serialize, value: serialize };
-}
-
-/**
- * Two renderers composed left to right: the first's projection is what the second renders. An
- * empty list keeps the first one's text for it.
- *
- *   render.pipe(render.last(2), render.array(String, "none", ", "))   [1, 2, 3] → "2, 3"
- *   render.pipe(render.array((n: number) => ({ n }), "none"), render.json())   [] → "none"
- */
-function pipe<Input, Intermediate, Output>(
-	first: Renderer<Input, Intermediate>,
-	second: Renderer<Intermediate, Output>,
-): Renderer<Input, Output> {
-	return {
-		empty: first.empty,
-		render: (value) => {
-			const intermediate = first.value(value);
-			/** An empty list renders as the first renderer says, when it says anything. */
-			const emptied = Array.isArray(intermediate) && intermediate.length === 0;
-			if (emptied && first.empty !== undefined) return first.empty;
-			return second.render(intermediate);
-		},
-		value: (value) => second.value(first.value(value)),
-	};
-}
-
-/** The built-in renderers; custom ones use the same shape (`Renderer`). */
-export const render = {
-	array,
-	boolean,
-	custom,
-	json,
-	last,
-	number,
-	optionalString,
-	pipe,
-	string,
-};
+/** Where every renderer starts: one of these, then its chain. */
+export const render = { list, number, of, string };

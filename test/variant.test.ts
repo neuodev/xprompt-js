@@ -9,12 +9,12 @@ describe("variant", () => {
 	const fixed = section({
 		title: "Subject",
 		body: "Use {subject} exactly.",
-		variables: { subject: render.json<string>() },
+		variables: { subject: render.of<string>().toJson() },
 	});
 	const combined = section({
 		title: "Subject",
 		body: "Combine these subjects:\n{subjects}",
-		variables: { subjects: render.json<readonly string[]>() },
+		variables: { subjects: render.list<string>().toJson() },
 	});
 	const compiled = variant({
 		variable: "policy",
