@@ -13,13 +13,13 @@
 	],
 	"author": "Ahmed Ghait",
 	"license": "MIT",
-	"homepage": "https://github.com/neuodev/llm-prompt#readme",
+	"homepage": "https://github.com/neuodev/xprompt-js#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/neuodev/llm-prompt.git"
+		"url": "git+https://github.com/neuodev/xprompt-js.git"
 	},
 	"bugs": {
-		"url": "https://github.com/neuodev/llm-prompt/issues"
+		"url": "https://github.com/neuodev/xprompt-js/issues"
 	},
 	"type": "module",
 	"packageManager": "pnpm@12.16.1",
