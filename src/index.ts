@@ -11,13 +11,8 @@
  *     → "# Rules\n\nAsk 3 questions, as # Coding says.\n\n# Coding\n\nBrief each question."
  */
 export { dedent } from "@/dedent";
+export type { RendererByName } from "@/placeholder";
 export { type Prompt, prompt } from "@/prompt";
 export { type ReferenceById, SECTION_ID } from "@/reference";
 export { type ListRenderer, type Renderer, render } from "@/render";
-export {
-	type Renderers,
-	type Section,
-	type SectionDraft,
-	section,
-	type ValuesOf,
-} from "@/section";
+export { type Section, type SectionDraft, section, type ValuesOf } from "@/section";

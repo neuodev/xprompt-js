@@ -148,7 +148,7 @@ export class Prompt<Values extends object> {
 function wrapSection<Values extends object>(section: Section<Values>): Part {
 	return {
 		sections: [section],
-		renderers: [...section.rendererByName],
+		renderers: Object.entries(section.rendererByName),
 		render: (values, referenceById) => section.renderInPrompt(values, referenceById),
 	};
 }

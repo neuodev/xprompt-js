@@ -10,7 +10,7 @@ describe("section", () => {
 		expect(identity.render({})).toBe("You are a helpful assistant.");
 		expect(identity.id).toBeNull();
 		expect(identity.reference).toBeNull();
-		expect(identity.rendererByName.size).toBe(0);
+		expect(identity.rendererByName).toEqual({});
 	});
 
 	it("renders a titled section under a Markdown heading", () => {

@@ -22,11 +22,8 @@ import { listReferences, type ReferenceById, resolveReferences, SECTION_ID } fro
 import type { Renderer } from "@/render";
 import { checkTag, openTag, wrapInTag } from "@/tag";
 
-/** A renderer per placeholder, as `body` is given them: { count: render.number() }. */
-export type Renderers = Record<string, Renderer<unknown>>;
-
 /** The values renderers take, by placeholder: { count: render.number() } → { count: number }. */
-export type ValuesOf<Given extends Renderers> = {
+export type ValuesOf<Given extends RendererByName> = {
 	[Name in keyof Given]: Given[Name] extends Renderer<infer Value> ? Value : never;
 };
 
@@ -87,6 +84,9 @@ const MAX_LEVEL = 6;
 /** A title: one line that neither starts a heading itself nor has outer whitespace. */
 const TITLE = /^[^\s#](?:[^\n]*\S)?$/u;
 
+/** The renderers of a section whose text has no placeholders. */
+const NO_RENDERERS: RendererByName = {};
+
 /**
  * A section being declared: what frames it, and its id, until `body` gives its text. `Title` is its
  * title as written, so the types know its placeholders. Drafts come from `section`, never `new`.
@@ -133,12 +133,12 @@ export class SectionDraft<Kind extends FrameKind, Title extends string> {
 	 *   section("Rules").body("Ask {count}.", { count: render.number() })   → Section<{ count: number }>
 	 *   section("Rules").body("Ask {count}.")                               → type error, and throws
 	 */
-	body<const Text extends string, const Given extends Renderers = Record<never, never>>(
+	body<const Text extends string, const Given extends RendererByName = Record<never, never>>(
 		text: Text,
 		...renderers: RenderersArgument<PlaceholdersOf<Title | Text>, Given>
 	): Section<ValuesOf<Given>> {
 		const body = dedent(text);
-		const rendererByName = mapRenderers(renderers.at(0));
+		const rendererByName = readRenderers(renderers.at(0));
 		checkPlaceholders(joinTitle(this.state.frame, body), rendererByName);
 		const reference = buildReference(this.state);
 		return Section.from({ ...this.state, reference, body, rendererByName });
@@ -233,10 +233,10 @@ function writeHeading({ title, level }: { title: string; level: number }): strin
 	return `${"#".repeat(level)} ${title}`;
 }
 
-/** The renderers by placeholder; a section given none has an empty map. */
-function mapRenderers(renderers: Renderers | undefined): RendererByName {
-	if (renderers === undefined) return new Map();
-	return new Map(Object.entries(renderers));
+/** The renderers `body` was given, or none for a text without placeholders. */
+function readRenderers(rendererByName: RendererByName | undefined): RendererByName {
+	if (rendererByName === undefined) return NO_RENDERERS;
+	return rendererByName;
 }
 
 /**

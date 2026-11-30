@@ -8,8 +8,8 @@ import type { Renderer } from "@/render";
 /** A placeholder: a name as an identifier reads it, in braces: "{n}", "{repo_name}"; not "{1}". */
 const PLACEHOLDER = /\{([A-Za-z_]\w*)\}/gu;
 
-/** A renderer per name, as a section holds them. */
-export type RendererByName = ReadonlyMap<string, Renderer<unknown>>;
+/** A renderer per placeholder's name, as `body` is given them: { count: render.number() }. */
+export type RendererByName = Record<string, Renderer<unknown>>;
 
 /** A lower-case letter, which Uppercase makes the upper-case ones. */
 type Lower =
@@ -118,10 +118,10 @@ export function listPlaceholders(text: string): string[] {
  */
 export function checkPlaceholders(text: string, rendererByName: RendererByName): void {
 	const placeholders = new Set(listPlaceholders(text));
-	const unrendered = [...placeholders].find((name) => !rendererByName.has(name));
+	const unrendered = [...placeholders].find((name) => !Object.hasOwn(rendererByName, name));
 	if (unrendered !== undefined)
 		throw new Error(`Prompt placeholder {${unrendered}} has no renderer`);
-	const unplaced = [...rendererByName.keys()].find((name) => !placeholders.has(name));
+	const unplaced = Object.keys(rendererByName).find((name) => !placeholders.has(name));
 	if (unplaced !== undefined) throw new Error(`Prompt renderer ${unplaced} has no placeholder`);
 }
 
@@ -139,9 +139,9 @@ export function fillPlaceholders(
 	values: object,
 ): string {
 	return text.replace(PLACEHOLDER, (_, name: string) => {
-		const renderer = rendererByName.get(name);
-		if (renderer === undefined || !Object.hasOwn(values, name))
-			throw new Error(`Prompt value ${name} is missing`);
-		return renderer.render(Reflect.get(values, name));
+		/** Own keys only, so "{toString}" finds no renderer on the record's prototype. */
+		const rendered = Object.hasOwn(rendererByName, name) && Object.hasOwn(values, name);
+		if (!rendered) throw new Error(`Prompt value ${name} is missing`);
+		return rendererByName[name].render(Reflect.get(values, name));
 	});
 }
