@@ -27,48 +27,52 @@ const repository = section("{name}")
     languages: render.list<string>().join(", ").or("no code"),
   });
 
+// Untitled: the opening "You…"
+const identity = section().body(
+  "You plan a {minutes}-minute screening call for {job}.",
+  {
+    minutes: render.number(),
+    job: render.of<Job>().map((job) => `a ${job.level} ${job.title}`),
+  },
+);
+
+// @cv reads "<cv>" and @github "# GitHub": rename a section, its mentions follow
+const rules = section("Rules").body(`
+  - Ground every question in @cv or @github, naming their project.
+  - Never ask about age, family, religion or health.
+`);
+
+const cv = section.tag("cv").id("cv").body("{cv}", {
+  cv: render.string().or("(no readable CV)"), // null, undefined or ""
+});
+
+const github = section("GitHub")
+  .id("github")
+  .body("{repos}", {
+    repos: render
+      .list<Repo>()
+      .map(repository.render) // a section renders each item
+      .join("\n\n")
+      .or("(no GitHub)"),
+  });
+
+const lastCall = section("Last call").body(
+  "Pick up where it ended:\n{turns}",
+  {
+    turns: render
+      .list<Turn>()
+      .takeLast(2)
+      .map((turn) => `${turn.speaker}: ${turn.text}`)
+      .join(),
+  },
+);
+
 const plan = prompt()
-  .add(
-    section().body("You plan a {minutes}-minute screening call for {job}.", {
-      minutes: render.number(),
-      job: render.of<Job>().map((job) => `a ${job.level} ${job.title}`),
-    }),
-  )
-  // @cv reads "<cv>" and @github "# GitHub": rename a section, its mentions follow
-  .add(
-    section("Rules").body(`
-      - Ground every question in @cv or @github, naming their project.
-      - Never ask about age, family, religion or health.
-    `),
-  )
-  .add(
-    section.tag("cv").id("cv").body("{cv}", {
-      cv: render.string().or("(no readable CV)"), // null, undefined or ""
-    }),
-  )
-  .add(
-    section("GitHub")
-      .id("github")
-      .body("{repos}", {
-        repos: render
-          .list<Repo>()
-          .map(repository.render) // a section renders each item
-          .join("\n\n")
-          .or("(no GitHub)"),
-      }),
-  )
-  // Only for a follow-up call; nothing at all otherwise
-  .when("followUp", (p) =>
-    p.add(
-      section("Last call").body("Pick up where it ended:\n{turns}", {
-        turns: render
-          .list<Turn>()
-          .takeLast(2)
-          .map((turn) => `${turn.speaker}: ${turn.text}`)
-          .join(),
-      }),
-    ),
-  );
+  .add(identity)
+  .add(rules)
+  .add(cv)
+  .add(github)
+  .when("followUp", (p) => p.add(lastCall)); // nothing unless a follow-up
 
 // Every value is typed: leave one out, or misspell one, and it won't compile
 plan.render({
