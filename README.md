@@ -192,3 +192,5 @@ The conventions the code follows are in [AGENTS.md](./AGENTS.md).
 ## License
 
 [MIT](./LICENSE) © Ahmed Ghait
+
+![](https://ahmedghait.com/api/visit/xprompt-js)
